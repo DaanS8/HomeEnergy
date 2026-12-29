@@ -75,7 +75,8 @@ def build_line_chart(series: Sequence[LineSeries], *, title: str, subtitle: str 
                      highlights: Sequence[HighlightSegment] = (),
                      xticks: Sequence | None = None, xticklabels: Sequence[str] | None = None,
                      y_formatter: Callable[[float], str] = compact_number,
-                     xlim: tuple | None = None) -> Figure:
+                     xlim: tuple | None = None, ylim: tuple | None = None,
+                     yticks: Sequence | None = None) -> Figure:
     """Return a caller-owned Agg figure without selecting a global backend.
 
     x accepts numeric or aware datetime coordinates. None/NaN y values break
@@ -115,8 +116,12 @@ def build_line_chart(series: Sequence[LineSeries], *, title: str, subtitle: str 
         ax.grid(True, axis="y")
         ax.grid(False, axis="x")
         ax.margins(x=0.01, y=0.12)
+        if yticks is not None:
+            ax.set_yticks(yticks)
         if xlim is not None:
             ax.set_xlim(*xlim)
+        if ylim is not None:
+            ax.set_ylim(*ylim)
         handles, labels = ax.get_legend_handles_labels()
         if handles:
             ax.legend(handles, labels, loc="upper left", ncol=min(3, len(handles)), fontsize=9)

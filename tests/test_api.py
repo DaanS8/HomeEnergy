@@ -38,7 +38,7 @@ class ApiTests(unittest.TestCase):
         self.addCleanup(self.client.__exit__, None, None, None)
 
     def test_success_is_a_completed_report_with_exact_threshold_and_plain_base64(self):
-        for threshold, expected in ((None, "300"), ("300.000", "300.000")):
+        for threshold, expected in ((None, "328"), ("300.000", "300.000")):
             with self.subTest(threshold=threshold):
                 request = {"date": str(DAY)}
                 if threshold is not None:
@@ -48,7 +48,7 @@ class ApiTests(unittest.TestCase):
                 body = response.json()
                 self.assertEqual(body["status"], "success")
                 self.assertEqual(body["threshold_eur_per_mwh"], expected)
-                self.assertEqual(body["hysteresis_eur_per_mwh"], "25")
+                self.assertEqual(body["hysteresis_eur_per_mwh"], "90")
                 assert_png(self, base64.b64decode(body["image"], validate=True))
                 self.assertEqual(body["image_mime_type"], "image/png")
                 self.assertEqual(body["image_filename"], "day-ahead-2000-01-01.png")
@@ -71,7 +71,7 @@ class ApiTests(unittest.TestCase):
 
     def test_default_custom_and_zero_margins_return_expanded_ranges_and_exact_settings(self):
         day = self.repository.load_day(DAY)
-        for index, value in enumerate((275, 280, 310, 290, 305, 276, 275, 299, 300), start=15):
+        for index, value in enumerate((238, 245, 340, 315, 335, 239, 238, 327, 328), start=15):
             day.intervals[index] = replace(day.intervals[index], price_eur_per_mwh=Decimal(value))
         self.repository.days[DAY] = day
         for margin, spans in ((None, [(16, 21)]), ("20.000", [(17, 20)]), ("0", [(17, 18), (19, 20)])):
@@ -83,7 +83,7 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 body = response.json()
                 self.assertEqual(body["status"], "warning")
-                self.assertEqual(body["hysteresis_eur_per_mwh"], "25" if margin is None else margin)
+                self.assertEqual(body["hysteresis_eur_per_mwh"], "90" if margin is None else margin)
                 self.assertEqual(body["high_price_ranges"], [
                     {"start_at": f"2000-01-01T{first:02}:00:00+01:00",
                      "end_at": f"2000-01-01T{end:02}:00:00+01:00"} for first, end in spans
@@ -157,7 +157,7 @@ class ApiTests(unittest.TestCase):
         request_schema = document["components"]["schemas"]["DayAheadReportRequest"]
         self.assertEqual(request_schema["required"], ["date"])
         self.assertFalse(request_schema["additionalProperties"])
-        self.assertEqual(str(request_schema["properties"]["hysteresis_eur_per_mwh"]["default"]), "25")
+        self.assertEqual(str(request_schema["properties"]["hysteresis_eur_per_mwh"]["default"]), "90")
         response_schema = document["components"]["schemas"]["DayAheadReportResponse"]
         self.assertEqual(response_schema["properties"]["threshold_eur_per_mwh"]["type"], "string")
         self.assertEqual(response_schema["properties"]["hysteresis_eur_per_mwh"]["type"], "string")

@@ -20,11 +20,11 @@ class DayAheadReportRequest(BaseModel):
                        examples=["2026-10-12"])
     threshold_eur_per_mwh: Decimal = Field(default=DEFAULT_THRESHOLD, allow_inf_nan=False,
                                          description="Actual prices strictly above this finite EUR/MWh threshold warn.",
-                                         examples=["300"])
+                                         examples=["328"])
     hysteresis_eur_per_mwh: Decimal = Field(
         default=DEFAULT_HYSTERESIS, allow_inf_nan=False, ge=0,
         description="Expand warning ranges in both directions through prices strictly above threshold minus this margin. "
-                    "Zero restores strict threshold ranges.", examples=["25"],
+                    "Zero restores strict threshold ranges.", examples=["90"],
     )
 
     @field_validator("date", mode="before")
@@ -49,7 +49,7 @@ class HighPriceRangeResponse(BaseModel):
 class DayAheadReportResponse(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "date": "2026-10-12", "market": "BE", "timezone": "Europe/Brussels",
-        "threshold_eur_per_mwh": "300", "hysteresis_eur_per_mwh": "25",
+        "threshold_eur_per_mwh": "328", "hysteresis_eur_per_mwh": "90",
         "fetched_at": "2026-10-11T17:00:00Z",
         "status": "warning", "image": "<base64 PNG>", "image_mime_type": "image/png",
         "image_filename": "day-ahead-2026-10-12.png", "warning": "van 17:00 tot 19:00",

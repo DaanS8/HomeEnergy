@@ -68,7 +68,7 @@ def main(argv=None) -> int:
     chart.add_argument("--output", required=True, type=Path, help="PNG output path")
     chart.add_argument("--threshold", type=_threshold, default=DEFAULT_THRESHOLD, help="Actual price trigger in EUR/MWh")
     chart.add_argument("--hysteresis", type=_hysteresis, default=DEFAULT_HYSTERESIS,
-                       help="Expand ranges above trigger minus this EUR/MWh margin (default: 25; 0 disables expansion)")
+                       help="Expand ranges above trigger minus this EUR/MWh margin (default: 90; 0 disables expansion)")
     cost = commands.add_parser("cost", help="Calculate the EnergyVision bill for a month or date range")
     cost.add_argument("period", help="YYYY-MM for a calendar month, or YYYY-MM-DD for a start date")
     cost.add_argument("--end-date", type=date.fromisoformat, help="Inclusive last date for a date range")

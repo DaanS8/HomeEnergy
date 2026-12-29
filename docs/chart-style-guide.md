@@ -144,12 +144,13 @@ Figure, axes, and saved backgrounds use navy. Text and grid use the palette abov
 
 ## Established price-chart baseline
 
-Price charts show actual interval prices as blue steps, a slate comparison profile,
+Price charts show the estimated household price in EUR/kWh as blue steps, a slate comparison profile,
 and coral steps for expensive-price regions. A region is a contiguous run strictly
 above the trigger minus the hysteresis margin containing at least one price strictly
-above the trigger. Defaults are 300 EUR/MWh and a 25 EUR/MWh margin; regions expand
+above the trigger. Defaults are 328 EUR/MWh and a 90 EUR/MWh margin, about 0.50 and 0.40 EUR/kWh; regions expand
 in both directions and match the API ranges and warning text. Zero margin restores
 strict threshold ranges. Generic charts default meaningful highlights to mint;
-other warnings use amber. Negative prices, DST days, and the final 24:00 tick remain
+other warnings use amber. The axis runs from 0 to 0.40 EUR/kWh with a tick every 0.10; it
+extends to 0.05 beyond the highest price when needed. Negative household prices, DST days, and the final 24:00 tick remain
 visible. The reference profile is supplied context with unknown historical provenance;
 no curve smoothing is applied to chart data.

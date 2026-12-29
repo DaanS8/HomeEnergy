@@ -76,7 +76,7 @@ def main():
                 image.verify()
             return body, data
 
-        def report(day, threshold="300"):
+        def report(day, threshold="328"):
             return post_report("/api/v1/reports/day-ahead", {"date": day, "threshold_eur_per_mwh": threshold})
 
         def ev_report(day):

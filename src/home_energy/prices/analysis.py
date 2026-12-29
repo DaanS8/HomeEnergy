@@ -9,8 +9,9 @@ from zoneinfo import ZoneInfo
 from .models import DayAheadPriceDay
 
 
-DEFAULT_THRESHOLD = Decimal("300")
-DEFAULT_HYSTERESIS = Decimal("25")
+# About 0.50 and 0.40 EUR/kWh at the household tariff.
+DEFAULT_THRESHOLD = Decimal("328")
+DEFAULT_HYSTERESIS = Decimal("90")
 # User-supplied comparison profile, not a statistical estimate computed here.
 # Its historical period and provenance are unknown. Slots are local 00:00–23:45.
 SUPPLIED_REFERENCE_PROFILE = (

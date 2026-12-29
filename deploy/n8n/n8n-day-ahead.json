@@ -56,7 +56,7 @@
             {
               "id": "threshold",
               "name": "threshold_eur_per_mwh",
-              "value": "300",
+              "value": "328",
               "type": "string"
             },
             {
@@ -277,7 +277,7 @@
           "cachedResultName": "daily-energy-digest",
           "cachedResultUrl": "https://discord.com/channels/1532853070281707561/1532856098086850680"
         },
-        "content": "=Grootmarkt energieprijzen {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}",
+        "content": "=Geschatte stroomprijs per kWh {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}",
         "options": {},
         "embeds": {
           "values": []

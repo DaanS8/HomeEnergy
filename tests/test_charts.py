@@ -14,6 +14,7 @@ import matplotlib
 from matplotlib.dates import date2num
 import numpy as np
 
+from home_energy.billing.calculation import estimated_import_price
 from home_energy.charts import COLORS, LineSeries, build_line_chart, chart_style, render_png, save_png
 from home_energy.prices.analysis import PriceRange, analyse_prices
 from home_energy.prices.chart import create_price_chart
@@ -58,7 +59,7 @@ class PriceAnalysisTests(unittest.TestCase):
                 spans = [(0, 1), (7, 16), (len(day.intervals) - 2, len(day.intervals) - 1)]
                 for first, last in spans:
                     for index in range(first, last + 1):
-                        price = Decimal("301" if index == first + 1 else "276")
+                        price = Decimal("329" if index == first + 1 else "239")
                         day.intervals[index] = replace(day.intervals[index], price_eur_per_mwh=price)
                 analysis = analyse_prices(day)
                 self.assertEqual(analysis.high_price_ranges, tuple(
@@ -69,7 +70,7 @@ class PriceAnalysisTests(unittest.TestCase):
     def test_adjacent_high_intervals_merge_and_last_interval_ends_at_midnight(self):
         day = price_day(value="0")
         for index in (1, 2, 5, 95):
-            day.intervals[index] = replace(day.intervals[index], price_eur_per_mwh=Decimal("301"))
+            day.intervals[index] = replace(day.intervals[index], price_eur_per_mwh=Decimal("329"))
         ranges = analyse_prices(day).high_price_ranges
         self.assertEqual(len(ranges), 3)
         self.assertEqual(ranges[0].end_at, day.intervals[2].end_at)
@@ -98,9 +99,9 @@ class PriceAnalysisTests(unittest.TestCase):
 
 
 class ChartTests(unittest.TestCase):
-    def test_price_steps_preserve_actual_prices_and_red_ranges_without_bridging_gaps(self):
+    def test_price_steps_follow_household_prices_and_red_ranges_without_bridging_gaps(self):
         day = price_day(value="-50")
-        for index, price in enumerate((275, 280, 305, 290, 301, 276, 275, 500, 0, 300), start=40):
+        for index, price in enumerate((238, 250, 330, 290, 329, 239, 238, 500, 0, 328), start=40):
             day.intervals[index] = replace(day.intervals[index], price_eur_per_mwh=Decimal(price))
         figure = create_price_chart(day)
         self.addCleanup(figure.clear)
@@ -109,17 +110,33 @@ class ChartTests(unittest.TestCase):
         red = next(line for line in ax.lines if line.get_color() == COLORS["error"])
         red_path = red.get_path().vertices
         for index, interval in enumerate(day.intervals):
+            price = float(estimated_import_price(interval.price_eur_per_mwh, day.day))
             for fraction in (0.25, 0.5, 0.75):
                 stamp = date2num(interval.start_at + (interval.end_at - interval.start_at) * fraction)
-                self.assertEqual(np.interp(stamp, actual[:, 0], actual[:, 1]), float(interval.price_eur_per_mwh))
+                self.assertAlmostEqual(np.interp(stamp, actual[:, 0], actual[:, 1]), price)
                 value = np.interp(stamp, red_path[:, 0], red_path[:, 1])
                 if index in {41, 42, 43, 44, 45, 47}:
-                    self.assertEqual(value, float(interval.price_eur_per_mwh))
+                    self.assertAlmostEqual(value, price)
                 else:
                     self.assertTrue(np.isnan(value), index)
-        self.assertIn("300", red.get_label())
-        self.assertIn("275", red.get_label())
+        self.assertIn("0.50", red.get_label())
+        self.assertIn("0.40", red.get_label())
         np.testing.assert_allclose(ax.get_xlim(), date2num([day.intervals[0].start_at, day.intervals[-1].end_at]))
+
+    def test_price_axis_is_fixed_until_a_price_needs_more_room(self):
+        # October 2026: EUR/kWh = 0.001113 x EUR/MWh + 0.1389159, so 250 gives 0.417 and -200 gives -0.084.
+        for name, price, limits, ticks in (
+            ("normal day", "100", (0, 0.4), [0, 0.1, 0.2, 0.3, 0.4]),
+            ("expensive day", "250", (0, 0.4671659), [0, 0.1, 0.2, 0.3, 0.4]),
+            ("negative household price", "-200", (-0.1336841, 0.4), [-0.1, 0, 0.1, 0.2, 0.3, 0.4]),
+        ):
+            with self.subTest(name=name):
+                day = price_day(value="50")
+                day.intervals[40] = replace(day.intervals[40], price_eur_per_mwh=Decimal(price))
+                figure = create_price_chart(day)
+                self.addCleanup(figure.clear)
+                np.testing.assert_allclose(figure.axes[0].get_ylim(), limits, atol=1e-6)
+                np.testing.assert_allclose(figure.axes[0].get_yticks(), ticks, atol=1e-9)
 
     def test_scoped_style_and_builder_restore_global_settings(self):
         original = matplotlib.rcParams.copy()
@@ -142,13 +159,12 @@ class ChartTests(unittest.TestCase):
             output = save_png(figure, Path(directory) / "nested" / "usage.png")
             assert_png(self, output.read_bytes())
 
-    def test_price_chart_handles_negative_prices_last_highlight_and_dst_ticks(self):
+    def test_price_chart_handles_last_highlight_and_dst_ticks(self):
         day = price_day(date(2026, 10, 25), value="-50")
         day.intervals[-1] = replace(day.intervals[-1], price_eur_per_mwh=Decimal("400"))
         figure = create_price_chart(day)
         self.addCleanup(figure.clear)
         ax = figure.axes[0]
-        self.assertLess(ax.get_ylim()[0], 0)
         labels = [tick.get_text() for tick in ax.get_xticklabels()]
         self.assertIn("02:00\n+02", labels)
         self.assertIn("02:00\n+01", labels)

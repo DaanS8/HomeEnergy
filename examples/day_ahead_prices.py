@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--output", default="outputs/day_ahead_prices.png")
     parser.add_argument("--threshold", type=_threshold, default=DEFAULT_THRESHOLD)
     parser.add_argument("--hysteresis", type=_hysteresis, default=DEFAULT_HYSTERESIS,
-                        help="Range expansion margin in EUR/MWh (default: 25; 0 disables expansion)")
+                        help="Range expansion margin in EUR/MWh (default: 90; 0 disables expansion)")
     args = parser.parse_args()
     repository = DayAheadPriceRepository()
     if not args.db_only:

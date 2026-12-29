@@ -208,6 +208,16 @@ def import_linked_rate(day: date, tariff: EnergyVisionTariff) -> Decimal:
             + _excise_rate(day, tariff) + contribution)
 
 
+def estimated_import_price(price_eur_per_mwh: Decimal, day: date) -> Decimal:
+    """Household EUR/kWh including VAT, without capacity, fixed costs or the welcome discount.
+
+    Days outside the configured tariffs use the nearest one, so this is not a billing rate.
+    """
+    day = min(max(day, TARIFFS[0].start), TARIFFS[-1].end)
+    tariff = tariff_for(day, day)
+    return (import_rate(price_eur_per_mwh, tariff) + import_linked_rate(day, tariff)) * (1 + tariff.import_vat_rate)
+
+
 def _require_nonnegative(value: Decimal, label: str) -> None:
     if not value.is_finite() or value < 0:
         raise ValueError(f'{label} must be a finite nonnegative value.')

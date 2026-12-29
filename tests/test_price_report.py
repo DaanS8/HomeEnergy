@@ -34,7 +34,7 @@ class PriceReportTests(unittest.TestCase):
 
     def test_custom_margin_keeps_chart_ranges_and_warning_text_in_agreement(self):
         day = price_day(DAY, "0")
-        for index, price in enumerate((275, 285, 310, 295, 275), start=15):
+        for index, price in enumerate((300, 310, 340, 320, 300), start=15):
             day.intervals[index] = replace(day.intervals[index], price_eur_per_mwh=Decimal(price))
         self.repository.save_day(day)
         red_intervals = set()
