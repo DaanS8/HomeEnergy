@@ -64,7 +64,8 @@ for (const [file, offset, endpoint, status] of [
     assert.equal(settings.date_offset_days, offset);
   }
   for (const node of workflow.nodes.filter(n => n.type === 'n8n-nodes-base.discord')) {
-    assert.equal(node.parameters.channelId.value, ev ? '1532856135546044607' : '={{ $json.admin_channel_id }}');
+    assert.equal(node.parameters.channelId.value, !ev ? '={{ $json.admin_channel_id }}'
+      : node.name === 'Send admin alert' ? '1532856135546044607' : '1563919880233689248');
     assert.equal(node.parameters.operation, 'send');
   }
   const run = (name, json, context = json, binary = {}, clock = now) => {
@@ -73,6 +74,7 @@ for (const [file, offset, endpoint, status] of [
       json, clock, dateTime, lookup, binary, { all: () => [{ json }] },
     );
   };
+  const sendReport = ev ? 'Send usage report' : 'Send image to admin';
   const selectDate = json => ev ? run('Report dates', json)[0].json : json;
   const expression = (source, json) => new Function('$json', `return (${source.slice(3, -2)});`)(json);
   // Follow the exported IF conditions and connections. A correct evaluation
@@ -122,7 +124,7 @@ for (const [file, offset, endpoint, status] of [
   };
   const complete = run('Evaluate response', { statusCode: 200, body: png }, override).json;
   assert(complete.complete);
-  assert.deepEqual(route(complete), ['Report ready', 'Decode PNG', 'Report and attachment', 'Send image to admin',
+  assert.deepEqual(route(complete), ['Report ready', 'Decode PNG', 'Report and attachment', sendReport,
     ...(ev ? ['Loop over days'] : [])]);
   assert(!run('Evaluate response', { statusCode: 200, body: { ...png, date: '2026-09-03' } }, override).json.complete);
   assert(!run('Evaluate response', { statusCode: 200, body: { ...png, image: 'corrupt' } }, override).json.complete);
@@ -140,11 +142,11 @@ for (const [file, offset, endpoint, status] of [
   assert.equal(attachment.binary, binary);
   assert.equal(attachment.json.admin_channel_id, ev ? undefined : 'test-admin');
   assert.equal(attachment.json.guild_id, 'test-guild');
-  assert.equal(ev ? nodes['Send image to admin'].parameters.channelId.value
-    : expression(nodes['Send image to admin'].parameters.channelId.value, attachment.json),
-  ev ? '1532856135546044607' : 'test-admin');
+  assert.equal(ev ? nodes[sendReport].parameters.channelId.value
+    : expression(nodes[sendReport].parameters.channelId.value, attachment.json),
+  ev ? '1563919880233689248' : 'test-admin');
   assert(!('image' in attachment.json));
-  assert.deepEqual(nodes['Send image to admin'].parameters.files.values, [{ inputFieldName: 'image_file' }]);
+  assert.deepEqual(nodes[sendReport].parameters.files.values, [{ inputFieldName: 'image_file' }]);
   if (ev) {
     const next = (source, output = 0) => workflow.connections[source].main[output].map(edge => edge.node);
     assert.deepEqual(next('Run manually'), ['Backfill mode']);
@@ -202,7 +204,7 @@ for (const [file, offset, endpoint, status] of [
     }
   }
   workflow.nodes.forEach(check);
-  console.log(`PASS ${file}: connections, admin destination, dates, bounded retries, PNG validation and attachments`);
+  console.log(`PASS ${file}: connections, destinations, dates, bounded retries, PNG validation and attachments`);
 }
 
 {

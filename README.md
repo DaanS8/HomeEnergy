@@ -162,7 +162,7 @@ The repository is the source of truth: edits made in n8n are lost at the next de
 | Workflow | Schedule (Brussels) | Channel |
 | --- | --- | --- |
 | Day-ahead prices | 19:00, for tomorrow | `daily-energy-digest`; high prices also go to `home-alerts` |
-| EV usage | 08:00, for two days ago | `admin` |
+| Electricity and EV usage | 08:00, for two days ago | channel `1563919880233689248` |
 | Monthly EV cost | 2nd of the month at 08:00, for last month | `admin`, with a PDF |
 
 Failures go to `admin` after up to six attempts, ten minutes apart. `admin` is also the test channel.

@@ -327,7 +327,7 @@
         },
         "channelId": {
           "__rl": true,
-          "value": "1532856135546044607",
+          "value": "1563919880233689248",
           "mode": "id"
         },
         "content": "=Energieverbruik en EV-laden {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}\nTotaal: {{ $json.total_kwh }} kWh · Geschat EV-verbruik: {{ $json.ev_total_kwh }} kWh\n{{ $json.ev_blocks.length ? $json.ev_blocks.length + ' EV-laadblok(ken) gedetecteerd.' : 'Geen EV-laadblok gedetecteerd.' }}",
@@ -351,7 +351,7 @@
         -80
       ],
       "id": "8d492638-e8a4-41e9-8e0f-bc2e4e59b592",
-      "name": "Send image to admin",
+      "name": "Send usage report",
       "webhookId": "13ab641c-eb22-4d79-9418-ff8adfe75fa9",
       "credentials": {
         "discordBotApi": {
@@ -451,7 +451,7 @@
         ]
       ]
     },
-    "Send image to admin": {
+    "Send usage report": {
       "main": [
         [
           {
@@ -557,7 +557,7 @@
       "main": [
         [
           {
-            "node": "Send image to admin",
+            "node": "Send usage report",
             "type": "main",
             "index": 0
           }
