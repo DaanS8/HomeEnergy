@@ -61,6 +61,19 @@ class BillingTests(unittest.TestCase):
         self.assertEqual((report.import_kwh, report.export_kwh), (D(1), D('0.75')))
         self.assertEqual([line.amount_eur for line in report.lines[:2]], [D('0.12'), D('-0.14')])
 
+    def test_welcome_discount_stops_after_the_first_contract_year(self):
+        def discount(first, last):
+            days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+            prices = [normalize_prices(price_series(day, '100'), day) for day in days]
+            grid = [GridQuarter(p.start_at, D(1), D(0)) for price in prices for p in price.intervals]
+            report = calculate_costs(first, last, grid, prices, meter_source='Meter CSV')
+            return next(line.amount_eur for line in report.lines if line.name == 'Welcome discount')
+
+        self.assertEqual(discount(date(2027, 7, 29), date(2027, 8, 1)), D('-0.93'))
+        self.assertEqual(discount(date(2027, 8, 1), date(2027, 8, 2)), D(0))
+        with self.assertRaisesRegex(ValueError, 'cannot cross'):
+            discount(date(2026, 12, 31), date(2027, 1, 1))
+
     def test_prices_grid_import_and_export_by_quarter_and_preserves_negative_rates(self):
         day = date(2026, 9, 1)
         series = price_series(day, '0')

@@ -98,6 +98,18 @@ class MonthlyEVTests(unittest.TestCase):
         self.assertEqual(report.subtotal.change_eur, sum(scoped.values()))
         self.assertEqual(report.average_eur_per_kwh, report.subtotal.change_eur / report.charging_kwh)
 
+    def test_january_2027_uses_the_new_grid_and_excise_rates(self):
+        january = date(2027, 1, 1)
+        start = day_bounds(january)[0]
+        usage, prices = snapshots(january, lambda t: (3, 0) if start <= t < start + timedelta(hours=2) else (0, 0))
+        report = calculate_monthly_ev_cost(january, usage, prices, billing_peak_kw=D(6))
+        # 4.318 kWh less import: 0.0585259 distribution and 0.0392 excise per kWh.
+        scoped = {line.name: line.change_eur for line in report.charges}
+        self.assertEqual((scoped["Distribution"], scoped["Special excise"]), (D("0.25"), D("0.17")))
+        household = {line.name: line.amount_eur for line in report.household.lines}
+        self.assertEqual((household["Data management"], household["Capacity"]), (D("1.57"), D("29.43")))
+        self.assertNotIn("Energy contribution", household)
+
     def test_mixed_grid_flow_splits_directions_before_quarter_and_preserves_negative_rates(self):
         start = day_bounds(SEPTEMBER)[0]
 

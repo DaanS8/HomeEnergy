@@ -15,7 +15,16 @@ Prices are ENTSO-E day-ahead prices per quarter, joined on UTC instants:
 | Import | `(1.05 × P + 15) ÷ 1,000` |
 | Injection | `(P − 15) ÷ 1,000` |
 
-Import also carries certificates, distribution, excise and VAT. The tariff is in [`billing/calculation.py`](../src/home_energy/billing/calculation.py) and covers full months from August through December 2026. Add the next tariff before reporting on later months.
+Import also carries certificates, distribution, excise and VAT. The tariff is in [`billing/calculation.py`](../src/home_energy/billing/calculation.py) and covers full months from August 2026 through December 2027. Add the 2028 rates before reporting on later months.
+
+| 2027 rate, before VAT | Value | Source |
+| --- | --- | --- |
+| Distribution | €0.0585259/kWh | [Fluvius Zenne-Dijle 2027](https://www.vlaamsenutsregulator.be/elektriciteit-en-aardgas/nettarieven/hoeveel-bedragen-de-distributienettarieven), digital meter: 0.0285040 + 0.0283196 + 0.0017023 |
+| Data management, capacity, cap | €18.48/year, €58.8595217/kW/year, €0.3395/kWh | Same list |
+| Special excise | €0.03920/kWh | [Law of 25 October 2026](https://emis.vito.be/sites/emis/files/legislation/91/2026/sb301026-1.pdf) |
+| Certificates | €0.0146643/kWh | [EnergyVision December 2026 card](https://www.energyvision.be/sites/default/files/2026-11/EV-1226-GSDYN-nl.pdf); check the January card |
+
+The welcome discount ends on 30 July 2027, after the first contract year.
 
 A report needs every day of the month, the day before and the day after. Stored days are read first and missing days are fetched in memory. Incomplete data gives no estimate and lists the affected dates.
 

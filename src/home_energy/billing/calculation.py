@@ -2,7 +2,7 @@
 
 from calendar import monthrange
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Mapping
@@ -19,6 +19,7 @@ CONTRACT_START = date(2026, 7, 31)
 LAST_TARIFF_DAY = date(2026, 12, 31)
 AUGUST_EXCISE_CHANGE = date(2026, 8, 1)
 NOVEMBER_EXCISE_CHANGE = date(2026, 11, 1)
+WELCOME_DISCOUNT_END = date(2027, 7, 30)
 MINIMUM_MONTH_PEAK_KW = D('2.5')
 
 
@@ -46,6 +47,22 @@ class EnergyVisionTariff:
 
 
 HOUSEHOLD_TARIFF = EnergyVisionTariff()
+# Sources: docs/ev-cost.md. Certificate costs carry over from the December 2026 card.
+HOUSEHOLD_TARIFF_2027 = replace(
+    HOUSEHOLD_TARIFF, start=date(2027, 1, 1), end=date(2027, 12, 31),
+    distribution_eur_per_kwh=D('0.0585259'), annual_data_management_eur=D('18.48'),
+    capacity_eur_per_kw_month=D('4.9049601'), capacity_eur_per_kw_day=D('0.16126'),
+    grid_cap_eur_per_kwh=D('0.3395000'), winter_excise_eur_per_kwh=D('0.03920'),
+)
+TARIFFS = (HOUSEHOLD_TARIFF, HOUSEHOLD_TARIFF_2027)
+
+
+def tariff_for(start: date, end: date) -> EnergyVisionTariff:
+    for tariff in TARIFFS:
+        if tariff.start <= start and end <= tariff.end:
+            return tariff
+    raise ValueError('Tariffs are configured for ' + ' and '.join(f'{t.start} through {t.end}' for t in TARIFFS)
+                     + '. A period cannot cross them.')
 
 
 @dataclass(frozen=True)
@@ -108,7 +125,8 @@ def export_rate(price_eur_per_mwh: Decimal, tariff: EnergyVisionTariff = HOUSEHO
 
 
 def supplier_charges(import_kwh: Decimal, days: int, import_charge: Decimal | None = None,
-                     *, tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> list[CostLine]:
+                     *, discount_days: int | None = None,
+                     tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> list[CostLine]:
     gsc = import_kwh * tariff.gsc_eur_per_kwh
     wkk = import_kwh * tariff.wkk_eur_per_kwh
     subscription = tariff.annual_subscription_eur * days / 365
@@ -117,7 +135,7 @@ def supplier_charges(import_kwh: Decimal, days: int, import_charge: Decimal | No
              CostLine('Subscription', money(subscription), rate)]
     if import_charge is not None:
         eligible = max(D(0), import_charge + gsc + wkk + subscription)
-        discount = min(tariff.annual_discount_eur * days / 365, eligible)
+        discount = min(tariff.annual_discount_eur * (days if discount_days is None else discount_days) / 365, eligible)
         lines.append(CostLine('Welcome discount', -money(discount), rate))
     return lines
 
@@ -197,8 +215,9 @@ def _require_nonnegative(value: Decimal, label: str) -> None:
 
 def calculate_costs(start: date, end: date, grid: Iterable[GridQuarter], prices: Iterable[DayAheadPriceDay],
                     *, meter_source: str, billing_peak_kw: Decimal | None = None,
-                    tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> CostReport:
+                    tariff: EnergyVisionTariff | None = None) -> CostReport:
     dates = _billing_dates(start, end, tariff)
+    tariff = tariff or tariff_for(start, end)
     first, stop = day_bounds(start)[0], day_bounds(end)[1]
     readings = {}
     for reading in grid:
@@ -241,18 +260,21 @@ def calculate_costs(start: date, end: date, grid: Iterable[GridQuarter], prices:
 def _cost_report(start: date, end: date, source: str, daily_import: dict[date, Decimal], export_kwh: Decimal,
                  billing_peak_kw: Decimal | None, lines: list[CostLine], *,
                  highest_quarter_kw: Decimal | None = None, import_charge: Decimal | None = None,
-                 tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> CostReport:
+                 tariff: EnergyVisionTariff | None = None) -> CostReport:
+    tariff = tariff or tariff_for(start, end)
     import_kwh = sum(daily_import.values(), D(0))
     days = len(daily_import)
     full_month = start.day == 1 and start.replace(day=monthrange(start.year, start.month)[1]) == end
-    lines.extend(supplier_charges(import_kwh, days, import_charge, tariff=tariff))
+    discount_days = sum(day <= WELCOME_DISCOUNT_END for day in daily_import)
+    lines.extend(supplier_charges(import_kwh, days, import_charge, discount_days=discount_days, tariff=tariff))
     lines.extend(grid_charges(import_kwh, days, billing_peak_kw, full_month=full_month, tariff=tariff))
     lines.extend(tax_charges(daily_import, tariff=tariff))
     return CostReport(start, end, source, import_kwh, export_kwh, highest_quarter_kw, billing_peak_kw, tuple(lines))
 
 
-def _billing_dates(start: date, end: date, tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> list[date]:
+def _billing_dates(start: date, end: date, tariff: EnergyVisionTariff | None = None) -> list[date]:
     validate_range(start, end)
+    tariff = tariff or tariff_for(start, end)
     if start < tariff.start or end > tariff.end:
         raise ValueError(f'Tariffs are configured for {tariff.start} through {tariff.end}.')
     return [start + timedelta(days=offset) for offset in range((end - start).days + 1)]

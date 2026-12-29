@@ -14,8 +14,8 @@ from ..usage.consumption import consumption_readings
 from ..usage.ev import EV_POWER_KW, MINIMUM_EV_DURATION, MODEL_VERSION, SAMPLE_INTERVAL, find_regions
 from ..usage.models import EnergyBalanceDay
 from .calculation import (
-    HOUSEHOLD_TARIFF, QUARTER, ZONE, CostReport, EnergyVisionTariff, GridQuarter,
-    _billing_dates, calculate_costs, export_rate, import_linked_rate, import_rate, money, vat,
+    QUARTER, ZONE, CostReport, EnergyVisionTariff, GridQuarter,
+    _billing_dates, calculate_costs, export_rate, import_linked_rate, import_rate, money, tariff_for, vat,
 )
 from .ev_surplus import EVLoad, EVSampleImpact, replay_ev_surplus
 from .grid import GridProfile, GridSample, calibrated_grid
@@ -196,7 +196,7 @@ class MonthlyEVReport:
         return self.subtotal.change_eur / charging_kwh if charging_kwh else None
 
 
-def month_dates(month: date, tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> list[date]:
+def month_dates(month: date, tariff: EnergyVisionTariff | None = None) -> list[date]:
     if month.day != 1:
         raise MonthlyEVRequestError("Pass the first day of the Brussels calendar month.")
     end = month.replace(day=monthrange(month.year, month.month)[1])
@@ -311,11 +311,12 @@ def _battery_lookahead(
 
 def calculate_monthly_ev_cost(
     month: date, usage: Mapping[date, EnergyBalanceDay], prices: Mapping[date, DayAheadPriceDay],
-    *, tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF, model: EVModel = EVModel(),
+    *, tariff: EnergyVisionTariff | None = None, model: EVModel = EVModel(),
     billing_peak_kw: Decimal | None = None,
 ) -> MonthlyEVReport:
     """Price a complete Brussels month and its counterfactual from source snapshots."""
     dates = month_dates(month, tariff)
+    tariff = tariff or tariff_for(dates[0], dates[-1])
     if not model.power_kw.is_finite() or model.power_kw <= 0:
         raise ValueError("The EV model needs finite positive power.")
     if model.minimum_duration <= timedelta(0) or model.minimum_duration % SAMPLE_INTERVAL:
