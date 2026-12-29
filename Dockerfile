@@ -19,6 +19,8 @@ ENV UV_PYTHON_DOWNLOADS=never \
 COPY pyproject.toml uv.lock README.md .python-version ./
 COPY src/ ./src/
 RUN uv sync --locked --no-dev --no-editable
+COPY deploy/sync_n8n.py ./deploy/
+COPY deploy/n8n/ ./deploy/n8n/
 
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home app \
@@ -27,7 +29,7 @@ RUN groupadd --gid 10001 app \
 
 ENV PATH="/app/.venv/bin:${PATH}"
 ARG VERSION=dev
-LABEL org.opencontainers.image.source="https://github.com/DaanS8/TrackingPowerUsage" \
+LABEL org.opencontainers.image.source="https://github.com/DaanS8/HomeEnergy" \
       org.opencontainers.image.description="Home Energy API for Belgian day-ahead prices and home energy reports" \
       org.opencontainers.image.version="${VERSION}"
 USER 10001:10001

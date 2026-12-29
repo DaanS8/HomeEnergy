@@ -47,5 +47,36 @@ services:
       retries: 3
       start_period: 15s
 
+  # Local n8n: docker compose --profile n8n up -d
+  n8n:
+    image: n8nio/n8n:2.32.5
+    profiles: [n8n]
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      GENERIC_TIMEZONE: Europe/Brussels
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz/readiness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Sends every message to the admin channel: docker compose run --rm n8n-sync
+  n8n-sync:
+    build: .
+    image: home-energy:dev
+    profiles: [n8n-sync]
+    command: ["python", "deploy/sync_n8n.py"]
+    environment:
+      N8N_URL: http://n8n:5678
+      N8N_API_KEY: ${N8N_LOCAL_API_KEY:-}
+      HOME_ENERGY_URL: http://app:8000
+      DISCORD_CHANNEL_OVERRIDE: "1532856135546044607"
+
 volumes:
   postgres_data:
+  n8n_data:

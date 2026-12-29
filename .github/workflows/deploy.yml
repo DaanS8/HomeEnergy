@@ -1,0 +1,55 @@
+name: Test and deploy
+
+on:
+  push:
+    branches-ignore: [deploy]
+    paths-ignore: ["**.md", "docs/**"]
+
+concurrency:
+  group: ${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: cp .env.example .env && docker compose up -d --wait db
+      - run: uv sync --locked
+      - name: Python tests
+        env:
+          HOMEENERGY_TEST_DATABASE: "1"
+        run: ls -S tests/test_*.py | xargs -n1 basename | xargs -P 4 -I{} uv run --locked python -m unittest discover -s tests -p {}
+      - run: node tests/test_n8n_profiles.mjs
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/daans8/home-energy
+      TAG: sha-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: docker build --build-arg VERSION=$TAG -t $IMAGE:$TAG -t $IMAGE:latest .
+      - run: uv run --locked python deploy/smoke_test.py --image $IMAGE:$TAG
+      - name: Publish image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push $IMAGE:$TAG
+          docker push $IMAGE:latest
+      - name: Point the deploy branch at this image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          sed -i "s#$IMAGE:latest#$IMAGE:$TAG#" deploy/compose.portainer.yaml
+          grep -q "$TAG" deploy/compose.portainer.yaml
+          git switch -C deploy
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -am "Deploy $GITHUB_SHA"
+          git push --force origin deploy

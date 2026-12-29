@@ -1,7 +1,7 @@
-# Public GHCR image; configure app variables in Portainer before deployment.
+# Portainer polls the deploy branch, where CI replaces "latest" with the tested image.
 services:
   app:
-    image: ghcr.io/daans8/home-energy:0.3.0
+    image: ghcr.io/daans8/home-energy:latest
     pull_policy: if_not_present
     restart: unless-stopped
     init: true
@@ -29,6 +29,23 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  n8n-sync:
+    image: ghcr.io/daans8/home-energy:latest
+    command: ["python", "deploy/sync_n8n.py"]
+    restart: on-failure:5
+    healthcheck:
+      disable: true
+    environment:
+      N8N_URL: ${N8N_URL:-http://192.168.0.10:30109}
+      N8N_API_KEY: ${N8N_API_KEY:?Set your n8n API key in Portainer}
+    depends_on:
+      app:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
 volumes:
   app_cache:

@@ -132,45 +132,46 @@ The price equivalent is `DayAheadPriceIngestionService(repository).fill(...)`. B
 
 See the [chart style guide](docs/chart-style-guide.md), [EV methodology](docs/ev-estimation.md), and [Python examples](examples/).
 
-## Portainer and n8n
+## Deployment
 
-Use [deploy/compose.portainer.yaml](deploy/compose.portainer.yaml) with an existing PostgreSQL database named `home_energy`. Set `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `ENTSOE_API_KEY`, `FUSIONSOLAR_USERNAME` and `FUSIONSOLAR_PASSWORD` in Portainer. Set `PGHOST` to the database host reachable from the app container. The app creates its own schema; PostgreSQL holds the persistent data.
+Push to `main`; the rest is automatic:
 
-The stack uses `ghcr.io/daans8/home-energy:0.3.0` and defaults to `192.168.0.10:18000`. Follow the [home-server update guide](deploy/HOME_SERVER_UPDATE.md) for Portainer, SSH/Compose, verification and rollback. See the [release notes](deploy/RELEASE_NOTES.md) for this version's changes.
+1. [GitHub Actions](.github/workflows/deploy.yml) runs the tests, builds and smoke-tests the image, and publishes it to `ghcr.io/daans8/home-energy`. Documentation-only pushes are skipped.
+2. It then points the `deploy` branch at that image. Portainer polls the branch and redeploys the stack.
+3. Once the app is healthy, `n8n-sync` overwrites and activates the n8n workflows from [deploy/n8n](deploy/n8n), matched by name.
 
-Releases use new `MAJOR.MINOR.PATCH` tags, with no `latest` alias. `pyproject.toml` is the version source: the API reads installed package metadata and release scripts default to that version and reject a conflicting `-Version`. For the next release, choose an unused patch version for fixes or minor version for new behavior, bump `pyproject.toml`, run `uv lock`, and update the pinned deployment tag, these examples, release notes and server guide. Existing published tags are preserved.
+The repository is the source of truth: edits made in n8n are lost at the next deployment. Workflows removed from the repository must be deleted in n8n by hand.
 
-Build and test the release locally, then publish it:
+### One-time setup
+
+- GitHub: in the `home-energy` package settings, under **Manage Actions access**, give this repository the **Write** role.
+- Portainer: create the stack from this Git repository with reference `refs/heads/deploy`, Compose path `deploy/compose.portainer.yaml` and **GitOps updates** by polling. Set `PGUSER`, `PGPASSWORD`, `ENTSOE_API_KEY`, `FUSIONSOLAR_USERNAME`, `FUSIONSOLAR_PASSWORD` and `N8N_API_KEY`. The defaults for the other variables are in the Compose file.
+- n8n: keep one Discord bot credential.
+
+### Discord messages
+
+| Workflow | Schedule (Brussels) | Channel |
+| --- | --- | --- |
+| Day-ahead prices | 19:00, for tomorrow | `daily-energy-digest`; high prices also go to `home-alerts` |
+| EV usage | 08:00, for two days ago | `admin` |
+
+Failures go to `admin` after up to six attempts, ten minutes apart. `admin` is also the test channel.
+
+Running a workflow manually sends its messages. A manual EV run publishes every day from `start_date` through two days ago; set `test_date` to send one day.
+
+### Test locally
 
 ```powershell
-uv run --locked python -m unittest discover -s tests
-node tests/test_n8n_profiles.mjs
-powershell -ExecutionPolicy Bypass -File deploy/build-release.ps1 -Version 0.3.0
-uv run --locked python deploy/smoke_test.py --image home-energy:0.3.0 --expected-version 0.3.0
-powershell -ExecutionPolicy Bypass -File deploy/publish-image.ps1 -Version 0.3.0
+docker compose --profile n8n up -d --build --wait
 ```
 
-The build requires Docker's Linux engine and targets `linux/amd64`; publishing requires a GHCR login (`docker login ghcr.io -u DaanS8`, using a classic PAT with `write:packages`). Public images can be pulled anonymously. Release packaging includes an image tar, this README, release notes, the server guide, documentation and figures, n8n workflows, image metadata and checksums in `dist/home-energy-0.3.0/`. Run release scripts from the repository. Add `--live-provider` to the smoke test to also verify a real ENTSO-E request. Publishing verifies the pulled image matches the local image and records its digest in `registry.json`.
+Open http://localhost:5678, create the owner account, a Discord bot credential and an API key, and put the key in `.env` as `N8N_LOCAL_API_KEY`. Then load the workflows:
 
-Publishing alone does not update the home server. In Portainer, change the existing stack's `app` image to the new tag and update the stack, preserving environment variables and volumes. The [server guide](deploy/HOME_SERVER_UPDATE.md) includes the exact steps and health/report checks.
+```powershell
+docker compose run --rm --build n8n-sync
+```
 
-The reusable [publish-docker-version skill](.agents/skills/publish-docker-version/SKILL.md) handles this workflow when you ask Codex to **publish a new docker version**. It is also installed in your user skills directory for discovery outside this workspace.
-
-Import [deploy/n8n/n8n-day-ahead.json](deploy/n8n/n8n-day-ahead.json), set its `base_url` to the app's reachable address and select the Discord credentials. It runs at 19:00 Brussels time for tomorrow, retries retryable failures every ten minutes up to six attempts, and sends the report PNG and warnings. Manual execution sends messages to its configured channels. Verify `/health/ready` and a fixed past-date report before activating the workflow.
-
-The EV profile publishes its images and failure messages to the configured **admin** channel:
-
-| Import file | Daily schedule (Brussels) | Default report date |
-| --- | --- | --- |
-| [EV usage](deploy/n8n/n8n-ev-usage.json) | 08:00 | Two days ago |
-
-Configure `base_url` and `guild_id` in **Settings**, and select the Discord bot credentials. The EV workflow configures its destination directly in **Send image to admin** and **Send admin alert**.
-
-For EV, leave `test_date` blank and click **Run manually** to publish one report per day from `start_date` (default `2026-09-01`) through two days ago in Brussels, inclusive and in date order. Each report must be delivered before the loop advances. The daily schedule publishes only two days ago. To test a single date, set `test_date` to `YYYY-MM-DD`; EV dates must be at least two days ago. Clear it before enabling the schedule. Re-running a backfill republishes the selected dates; stored source data is reused. Change `start_date` to resume after the last delivered day if a run stops.
-
-Dates stay fixed across retries. The EV import is inactive initially, retries retryable API failures every ten minutes up to six attempts per date, and sends no messages to the digest or warning channels. Exhausted report retries send an admin alert and stop the run.
-
-The EV image shows the measured five-minute consumption curve in blue and calibrated EV charging blocks in mint. It is published even when no EV charging is detected. The report reuses immutable source snapshots, so generating another report for an already stored day makes no FusionSolar requests. Its response contains the PNG, consumption readings, EV blocks and totals together. Deploy a build containing the new report endpoint before running the EV workflow.
+Locally, every message goes to `admin` without role mentions, and schedules stay off. Use **Run manually** in n8n.
 
 ## Verification
 
