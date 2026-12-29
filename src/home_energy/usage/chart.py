@@ -1,12 +1,18 @@
-"""Daily measured consumption with calibrated EV blocks, ready for sharing."""
+"""Daily measured consumption with estimated EV blocks, ready for sharing."""
 
 from collections import Counter
+from decimal import Decimal
 
 from matplotlib.figure import Figure
 
-from ..charts import COLORS, LineSeries, build_line_chart
+from ..charts import COLORS, LineSeries, build_line_chart, steady_axis
 from .consumption import ZONE
 from .models import DailyUsage
+
+
+AXIS_TOP = Decimal(5)
+AXIS_MARGIN = Decimal(1)
+TICK_STEP = Decimal(1)
 
 
 def create_ev_usage_chart(report: DailyUsage) -> Figure:
@@ -23,6 +29,7 @@ def create_ev_usage_chart(report: DailyUsage) -> Figure:
               ("\n" + local.strftime("%z")[:3] if counts[local.strftime("%H:%M")] > 1 else "")
               for local in local_ticks]
     detail = f"{len(report.ev_blocks)} EV block(s)" if report.ev_blocks else "No EV charging detected"
+    ylim, yticks = steady_axis([*total, *ev], top=AXIS_TOP, margin=AXIS_MARGIN, tick_step=TICK_STEP)
     figure = build_line_chart(
         [LineSeries(x, total, label="Total consumption"),
          LineSeries(x, ev, label="Estimated EV charging", role="accent")],
@@ -31,8 +38,7 @@ def create_ev_usage_chart(report: DailyUsage) -> Figure:
                  f" · EV {report.ev_total_kwh:.2f} kWh · {detail}",
         ylabel="kW", figsize=(12, 5), xticks=[*ticks, x[-1]],
         xticklabels=[*labels, "24:00"], xlim=(x[0], x[-1]),
+        ylim=ylim, yticks=yticks,
     )
-    ax = figure.axes[0]
-    ax.fill_between(x, 0, [float(power) for power in ev], color=COLORS["accent"], alpha=0.18)
-    ax.set_ylim(bottom=0)
+    figure.axes[0].fill_between(x, 0, [float(power) for power in ev], color=COLORS["accent"], alpha=0.18)
     return figure

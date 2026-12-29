@@ -1,14 +1,14 @@
 """Compose an estimated household price chart from stored day-ahead prices."""
 
 from collections import Counter
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal
 from typing import Sequence
 from zoneinfo import ZoneInfo
 
 from matplotlib.figure import Figure
 
 from ..billing.calculation import estimated_import_price
-from ..charts import LineSeries, build_line_chart
+from ..charts import LineSeries, build_line_chart, steady_axis
 from .analysis import (DEFAULT_HYSTERESIS, DEFAULT_THRESHOLD, SUPPLIED_REFERENCE_PROFILE,
                        PriceAnalysis, analyse_prices)
 from .models import DayAheadPriceDay
@@ -17,16 +17,6 @@ from .models import DayAheadPriceDay
 AXIS_TOP = Decimal("0.40")
 AXIS_MARGIN = Decimal("0.05")
 TICK_STEP = Decimal("0.10")
-
-
-def _price_axis(prices: Sequence[Decimal]) -> tuple[tuple[Decimal, Decimal], list[Decimal]]:
-    """Keep 0 to 0.40 EUR/kWh and extend it only when prices need the room."""
-    lowest = min(prices)
-    bottom = lowest - AXIS_MARGIN if lowest < 0 else Decimal(0)
-    top = max(AXIS_TOP, max(prices) + AXIS_MARGIN)
-    first = int((bottom / TICK_STEP).to_integral_value(ROUND_CEILING))
-    last = int((top / TICK_STEP).to_integral_value(ROUND_FLOOR))
-    return (bottom, top), [TICK_STEP * index for index in range(first, last + 1)]
 
 
 def create_price_chart(day: DayAheadPriceDay, *, threshold: Decimal = DEFAULT_THRESHOLD,
@@ -65,7 +55,7 @@ def create_price_chart(day: DayAheadPriceDay, *, threshold: Decimal = DEFAULT_TH
     tick_labels = [local.strftime("%H:%M") +
                    ("\n" + local.strftime("%z")[:3] if counts[local.strftime("%H:%M")] > 1 else "")
                    for local in local_ticks]
-    ylim, yticks = _price_axis(plotted)
+    ylim, yticks = steady_axis(plotted, top=AXIS_TOP, margin=AXIS_MARGIN, tick_step=TICK_STEP)
     return build_line_chart(lines, title="Estimated electricity price",
                             subtitle=f"{day.day} · {day.market} · {day.timezone} · "
                                      "Day-ahead price plus supplier, grid, taxes and VAT · excl. capacity and fixed costs",

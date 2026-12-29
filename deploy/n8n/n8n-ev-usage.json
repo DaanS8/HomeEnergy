@@ -330,7 +330,7 @@
           "value": "1563919880233689248",
           "mode": "id"
         },
-        "content": "=Energieverbruik en EV-laden {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}\nTotaal: {{ $json.total_kwh }} kWh · Geschat EV-verbruik: {{ $json.ev_total_kwh }} kWh\n{{ $json.ev_blocks.length ? $json.ev_blocks.length + ' EV-laadblok(ken) gedetecteerd.' : 'Geen EV-laadblok gedetecteerd.' }}",
+        "content": "=Energieverbruik en EV-laden {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}\nTotaal: {{ Number($json.total_kwh).toFixed(2) }} kWh · Geschat EV-verbruik: {{ Number($json.ev_total_kwh).toFixed(2) }} kWh",
         "options": {},
         "embeds": {
           "values": []

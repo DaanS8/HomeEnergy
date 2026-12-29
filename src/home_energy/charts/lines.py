@@ -1,6 +1,7 @@
 """Domain-independent line charts, highlighted segments, and PNG saving."""
 
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 import io
 from pathlib import Path
 from threading import Lock
@@ -68,6 +69,18 @@ def compact_number(value: float) -> str:
         if abs(value) >= scale:
             return f"{value / scale:.3g}{suffix}"
     return f"{value:.3g}"
+
+
+def steady_axis(values: Iterable[Decimal], *, top: Decimal, margin: Decimal,
+                tick_step: Decimal) -> tuple[tuple[Decimal, Decimal], list[Decimal]]:
+    """Keep 0 to top and extend it only when values need the room, so days stay comparable."""
+    values = list(values)
+    lowest = min(values)
+    lower = lowest - margin if lowest < 0 else Decimal(0)
+    upper = max(top, max(values) + margin)
+    first = int((lower / tick_step).to_integral_value(ROUND_CEILING))
+    last = int((upper / tick_step).to_integral_value(ROUND_FLOOR))
+    return (lower, upper), [tick_step * index for index in range(first, last + 1)]
 
 
 def build_line_chart(series: Sequence[LineSeries], *, title: str, subtitle: str = "",

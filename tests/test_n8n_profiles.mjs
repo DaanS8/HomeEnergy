@@ -148,6 +148,10 @@ for (const [file, offset, endpoint, status] of [
   assert(!('image' in attachment.json));
   assert.deepEqual(nodes[sendReport].parameters.files.values, [{ inputFieldName: 'image_file' }]);
   if (ev) {
+    const summary = nodes[sendReport].parameters.content.split('\n').slice(1).join('\n')
+      .replace(/{{(.+?)}}/g, (_, source) => new Function('$json', `return ${source}`)(
+        { total_kwh: '21.41', ev_total_kwh: '4.138083333333333333333333333' }));
+    assert.equal(summary, 'Totaal: 21.41 kWh · Geschat EV-verbruik: 4.14 kWh');
     const next = (source, output = 0) => workflow.connections[source].main[output].map(edge => edge.node);
     assert.deepEqual(next('Run manually'), ['Backfill mode']);
     assert.deepEqual(next('Backfill mode'), ['Settings']);

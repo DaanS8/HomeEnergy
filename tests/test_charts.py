@@ -138,6 +138,16 @@ class ChartTests(unittest.TestCase):
                 np.testing.assert_allclose(figure.axes[0].get_ylim(), limits, atol=1e-6)
                 np.testing.assert_allclose(figure.axes[0].get_yticks(), ticks, atol=1e-9)
 
+    def test_usage_axis_is_fixed_until_consumption_needs_more_room(self):
+        for name, peak, top in (("normal day", 2.4, 5), ("within one kW of the top", 4.5, 5.5), ("heavy day", 7.3, 8.3)):
+            with self.subTest(name=name):
+                usage = analyse_daily_usage(
+                    complete_source_days(loads=[("2026-09-02 12:00", "2026-09-02 13:00", peak)]), DAY, now=NOW)
+                figure = create_ev_usage_chart(usage)
+                self.addCleanup(figure.clear)
+                np.testing.assert_allclose(figure.axes[0].get_ylim(), (0, top))
+                np.testing.assert_allclose(figure.axes[0].get_yticks(), range(int(top) + 1))
+
     def test_scoped_style_and_builder_restore_global_settings(self):
         original = matplotlib.rcParams.copy()
         with chart_style():

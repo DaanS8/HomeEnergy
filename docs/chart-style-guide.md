@@ -154,3 +154,6 @@ other warnings use amber. The axis runs from 0 to 0.40 EUR/kWh with a tick every
 extends to 0.05 beyond the highest price when needed. Negative household prices, DST days, and the final 24:00 tick remain
 visible. The reference profile is supplied context with unknown historical provenance;
 no curve smoothing is applied to chart data.
+
+The daily usage chart follows the same axis rule: 0 to 5 kW with a tick every 1 kW, extending to
+1 kW above the highest reading when needed. Both charts use `steady_axis()`, so days stay comparable.
