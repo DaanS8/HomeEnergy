@@ -1,8 +1,7 @@
-"""Dutch monthly EV cost statements with quarter-based charts."""
+"""Dutch monthly EV cost statements with charts to check each detected session."""
 
 from calendar import monthrange
-from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from math import ceil
 
@@ -12,10 +11,11 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
-from ..charts import COLORS, render_pdf
-from ..usage.ev import EVModel
-from .calculation import QUARTER, ZONE
-from .monthly_ev import EVSession, MonthlyEVReport
+from ..charts import COLORS, render_pdf, steady_axis
+from ..usage.chart import AXIS_MARGIN, AXIS_TOP, TICK_STEP, two_hour_ticks
+from ..usage.ev import DETECTION_THRESHOLD_KW, SAMPLE_INTERVAL, EVModel
+from .calculation import ZONE
+from .monthly_ev import ChargeChange, EVSession, MonthlyEVReport
 
 
 MONTHS = ("januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober",
@@ -24,20 +24,29 @@ PAGE_WIDTH, PAGE_HEIGHT = 210 / 25.4 * 72, 297 / 25.4 * 72
 LEFT, RIGHT = 43, PAGE_WIDTH - 43
 TABLE_ROWS, APPENDIX_ROWS = 23, 4
 INK, MUTED, RULE, PAPER_TINT = COLORS["surface"], "#465E74", "#D9E3EC", "#F1F6FA"
-CHARGE_NAMES = {
-    "Dynamic import": "Dynamische netafname",
-    "Dynamic injection": "Injectievergoeding (gelijk gehouden)",
-    "Green certificates (GSC)": "Groenestroomcertificaten",
-    "Cogeneration (WKK)": "Warmtekrachtkoppeling",
-    "Subscription": "Abonnement",
-    "Welcome discount": "Welkomstkorting",
-    "Distribution": "Distributie",
-    "Data management": "Databeheer",
-    "Special excise": "Bijzondere accijns",
-    "Energy contribution": "Bijdrage op de energie",
-    "VAT": "Btw",
-    "Included subtotal": "Totaal incl. btw",
-}
+BILL_ROWS = (
+    ("Dynamische netafname", ("Dynamic import",)),
+    ("Distributie", ("Distribution",)),
+    ("Bijzondere accijns", ("Special excise",)),
+    ("Groenestroom en WKK", ("Green certificates (GSC)", "Cogeneration (WKK)")),
+)
+OTHER_ROW, VAT_ROW, TOTAL_ROW = "Overig (vaste kosten, korting, injectie)", "Btw", "Totaal incl. btw"
+SNAPSHOT_LENGTH, SNAPSHOT_MARGIN = timedelta(hours=24), timedelta(hours=3)
+
+
+def _bill_rows(report: MonthlyEVReport) -> list[ChargeChange]:
+    """Show the charges that charging moves; everything else shares one row so the total still adds up."""
+    def combined(label: str, lines: list[ChargeChange]) -> ChargeChange:
+        return ChargeChange(label, sum((line.with_ev_eur for line in lines), Decimal(0)),
+                            sum((line.without_ev_eur for line in lines), Decimal(0)))
+
+    shown = {name for _, names in BILL_ROWS for name in names} | {"VAT"}
+    return [
+        *(combined(label, [line for line in report.charges if line.name in names]) for label, names in BILL_ROWS),
+        combined(OTHER_ROW, [line for line in report.charges if line.name not in shown]),
+        combined(VAT_ROW, [line for line in report.charges if line.name == "VAT"]),
+        combined(TOTAL_ROW, [report.subtotal]),
+    ]
 
 
 def daily_charging(report: MonthlyEVReport) -> dict[date, Decimal]:
@@ -144,10 +153,10 @@ def _overview(report: MonthlyEVReport, title: str, page_count: int) -> Figure:
         _text(page, RIGHT, 190, f"Gemiddeld {_euros(average, 4)}/kWh incl. btw", size=10, color=MUTED, align="right")
 
     _bill_table(page, report)
-    _text(page, LEFT, 450, "Laadenergie per dag (kWh)", size=13, weight="bold")
-    _text(page, LEFT, 472, _model_text(report.model), size=9.5, color=MUTED)
+    _text(page, LEFT, 382, "Laadenergie per dag (kWh)", size=13, weight="bold")
+    _text(page, LEFT, 404, _model_text(report.model), size=9.5, color=MUTED)
     days = daily_charging(report)
-    axes = _axes(page, 493, 139, tick_margin=25)
+    axes = _axes(page, 425, 207, tick_margin=25)
     ticks = range(1, len(days) + 1, 2)
     axes.bar([day.day for day in days], [float(value) for value in days.values()], width=.72,
              color=COLORS["primary"], linewidth=0)
@@ -184,12 +193,12 @@ def _bill_table(page: Figure, report: MonthlyEVReport) -> None:
     _text(page, LEFT + 6, 217, "Maandkosten", size=9, weight="bold")
     for x, label in zip(columns, ("Met EV", "Zonder EV", "Verschil")):
         _text(page, x, 217, label, size=9, weight="bold", align="right")
-    for index, line in enumerate((*report.charges, report.subtotal)):
+    for index, line in enumerate(_bill_rows(report)):
         y = 234 + index * 17
-        total = line.name == "Included subtotal"
+        total = line.name == TOTAL_ROW
         if total:
             _rect(page, LEFT, y, RIGHT - LEFT, 17, PAPER_TINT)
-        _text(page, LEFT + 6, y + 3, CHARGE_NAMES[line.name], size=9, weight="bold" if total else "normal")
+        _text(page, LEFT + 6, y + 3, line.name, size=9, weight="bold" if total else "normal")
         for x, amount in zip(columns, (line.with_ev_eur, line.without_ev_eur, line.change_eur)):
             _text(page, x, y + 3, _euros(amount), size=9, weight="bold" if total else "normal", align="right")
 
@@ -219,58 +228,73 @@ def _table_page(report: MonthlyEVReport, title: str, page_number: int, page_coun
 
     if last:
         y = 151 + len(rows) * 24 + 13
-        _text(page, LEFT + 6, y, "Wijziging welkomstkorting incl. btw", size=9)
-        _text(page, cost_x, y, _euros(report.discount_change_incl_vat), size=9, align="right")
-        _text(page, LEFT + 6, y + 14, "Afrondingsverschil", size=9)
-        _text(page, cost_x, y + 14, _euros(report.session_rounding_eur), size=9, align="right")
-        _rect(page, LEFT, y + 30, RIGHT - LEFT, 28, PAPER_TINT)
-        _text(page, LEFT + 6, y + 37, "Geschatte laadkosten incl. btw", size=11, weight="bold")
-        _text(page, cost_x, y + 37, _euros(report.subtotal.change_eur), size=11, weight="bold", align="right")
+        _text(page, LEFT + 6, y, "Overig (korting, afronding)", size=9)
+        _text(page, cost_x, y, _euros(report.discount_change_incl_vat + report.session_rounding_eur),
+              size=9, align="right")
+        _rect(page, LEFT, y + 16, RIGHT - LEFT, 28, PAPER_TINT)
+        _text(page, LEFT + 6, y + 23, "Geschatte laadkosten incl. btw", size=11, weight="bold")
+        _text(page, cost_x, y + 23, _euros(report.subtotal.change_eur), size=11, weight="bold", align="right")
     return page
 
 
-def _session_chart(page: Figure, session: EVSession, top: float) -> None:
+def _snapshot_window(session: EVSession, first: datetime, last: datetime) -> tuple[datetime, datetime]:
+    """Center a day on the session, shifted to stay inside the readings used for detection."""
+    length = max(SNAPSHOT_LENGTH, session.observed_end - session.observed_start + 2 * SNAPSHOT_MARGIN)
+    middle = session.observed_start + (session.observed_end - session.observed_start) / 2
+    start = max(first, min(middle - length / 2, last - length))
+    start = first + (start - first) // SAMPLE_INTERVAL * SAMPLE_INTERVAL
+    return start, min(start + length, last)
+
+
+def _session_chart(page: Figure, report: MonthlyEVReport, session: EVSession, top: float) -> None:
+    begin, finish = session.observed_start.astimezone(ZONE), session.observed_end.astimezone(ZONE)
+    hours, minutes = divmod((session.observed_end - session.observed_start) // timedelta(minutes=1), 60)
     _text(page, LEFT, top, f"Sessie {session.block}", size=11, weight="bold")
-    _text(page, LEFT + 69, top + 1, f"{_stamp(session.month_start)}  →  {_stamp(session.month_end)}",
+    clipped = (session.month_start, session.month_end) != (session.observed_start, session.observed_end)
+    _text(page, LEFT + 75, top + 1, f"{begin:%d-%m %H:%M}  →  {finish:%d-%m %H:%M}  ·  {hours} u {minutes:02d}  ·  "
+          f"{_number(session.energy_kwh, 1)} kWh{' in deze maand' if clipped else ''}", size=9, color=MUTED)
+
+    start, stop = _snapshot_window(session, report.consumption[0][0], report.consumption[-1][0] + SAMPLE_INTERVAL)
+    readings = [(stamp, power) for stamp, power in report.consumption if start <= stamp < stop]
+    x = [edge for stamp, _ in readings for edge in (stamp, stamp + SAMPLE_INTERVAL)]
+    total = [float(power) for _, power in readings for _ in range(2)]
+    power_kw = float(report.model.power_kw)
+    charging = [power_kw if any(other.observed_start <= stamp < other.observed_end for other in report.sessions)
+                else 0. for stamp, _ in readings for _ in range(2)]
+    billed = [session.month_start <= stamp < session.month_end for stamp, _ in readings for _ in range(2)]
+
+    axes = _axes(page, top + 18, 122, tick_margin=31)
+    axes.fill_between(x, 0, charging, where=billed, color=COLORS["accent"], alpha=.25, linewidth=0)
+    axes.axhline(float(DETECTION_THRESHOLD_KW), color=COLORS["text_secondary"], linewidth=.8, linestyle=(0, (4, 3)))
+    axes.plot(x, total, color=COLORS["primary"], linewidth=1.2)
+    axes.plot(x, charging, color=COLORS["accent"], linewidth=1.2)
+    peak = max(power for _, power in readings)
+    ylim, yticks = steady_axis([peak], top=AXIS_TOP, margin=AXIS_MARGIN, tick_step=TICK_STEP * (1 if peak <= 5 else 2))
+    ticks, labels = two_hour_ticks([*(stamp for stamp, _ in readings), stop])
+    labels = [f"{label}\n{tick.astimezone(ZONE):%d-%m}" if label == "00:00" else label
+              for tick, label in zip(ticks, labels)]
+    axes.set(xlim=(start, stop), ylim=ylim, yticks=yticks)
+    axes.set_xticks(ticks, labels)
+    # The repeated autumn hour is half a tick step away, too close for two centered labels.
+    for previous, current, label in zip(ticks, ticks[1:], axes.get_xticklabels()[1:]):
+        if current - previous == timedelta(hours=1):
+            label.set_horizontalalignment("left")
+
+
+def _appendix_page(report: MonthlyEVReport, title: str, page_number: int, page_count: int,
+                   sessions: tuple[EVSession, ...]) -> Figure:
+    page = _page(title, page_number, page_count, heading="Bijlage · Detectiecontrole")
+    _text(page, LEFT, 99, "Gemeten huisverbruik in kW per 5 minuten · laden = minstens 2 uur onafgebroken boven de grens",
           size=9, color=MUTED)
-    quarters = session.quarters
-    origin = quarters[0].start_at.astimezone(timezone.utc)
-    hours = [(part.start_at.astimezone(timezone.utc) - origin).total_seconds() / 3600 for part in quarters]
-    local = [part.start_at.astimezone(ZONE) for part in quarters]
-    for previous, current in zip(local, local[1:]):
-        if previous.utcoffset() > current.utcoffset():
-            _text(page, RIGHT, top + 1, f"Herhaald uur · {current:%H:%M} {_offset(previous)} → "
-                  f"{current:%H:%M} {_offset(current)}", size=8, color=MUTED, align="right")
-            break
-
-    axes = _axes(page, top + 18, 115, tick_margin=31)
-    direct = [float(part.additional_import_kwh - part.battery_import_kwh) for part in quarters]
-    battery = [float(part.battery_import_kwh) for part in quarters]
-    injection = [float(part.foregone_injection_kwh) for part in quarters]
-    width = QUARTER.total_seconds() / 3600
-    axes.bar(hours, direct, width=width * .9, align="edge", color=COLORS["primary"], linewidth=0)
-    axes.bar(hours, battery, width=width * .9, align="edge", bottom=direct, color=MUTED, linewidth=0)
-    axes.bar(hours, injection, width=width * .9, align="edge", bottom=[a + b for a, b in zip(direct, battery)],
-             color=COLORS["accent"], linewidth=0)
-    axes.set_xlim(-width * .08, hours[-1] + width)
-    axes.set_ylim(0, max(.6, max(float(part.ev_kwh) for part in quarters) * 1.1))
-    # Center the local quarter-start label under its bar. The x coordinates use elapsed UTC time.
-    last = len(hours) - 1
-    indices = sorted({round(last * index / 4) for index in range(5)})
-    axes.set_xticks([hours[index] + width * .45 for index in indices],
-                   [f"{local[index]:%d-%m %H:%M}\n{_offset(local[index])}" for index in indices])
-
-
-def _appendix_page(title: str, page_number: int, page_count: int, sessions: tuple[EVSession, ...]) -> Figure:
-    page = _page(title, page_number, page_count, heading="Bijlage · Laadprofielen")
-    _text(page, LEFT, 99, "kWh per laadkwartier · netafname is geprijsd op het moment van afname",
-          size=9.5, color=MUTED)
-    for x, color, label in [(LEFT, COLORS["primary"], "Directe netafname"), (LEFT + 128, MUTED, "Latere netafname"),
-                            (LEFT + 255, COLORS["accent"], "Extra injectie zonder EV · € 0")]:
-        _rect(page, x, 120, 8, 8, color)
+    for x, height, color, label in [
+        (LEFT, 8, COLORS["primary"], "Totaal huisverbruik"),
+        (LEFT + 128, 8, COLORS["accent"], "Gedetecteerd laden"),
+        (LEFT + 255, 1.5, COLORS["muted"], f"Detectiegrens {_number(DETECTION_THRESHOLD_KW, 3)} kW"),
+    ]:
+        _rect(page, x, 124 - height / 2, 8, height, color)
         _text(page, x + 13, 119, label, size=9, color=MUTED)
     for index, session in enumerate(sessions):
-        _session_chart(page, session, 149 + index * 153)
+        _session_chart(page, report, session, 146 + index * 158)
     return page
 
 
@@ -287,7 +311,7 @@ def render_monthly_ev_pdf(report: MonthlyEVReport) -> bytes:
             yield _table_page(report, title, 2 + start // TABLE_ROWS, page_count, chunk,
                               last=start + len(chunk) == len(rows))
         for start in range(0, len(rows), APPENDIX_ROWS):
-            yield _appendix_page(title, 2 + table_pages + start // APPENDIX_ROWS, page_count,
+            yield _appendix_page(report, title, 2 + table_pages + start // APPENDIX_ROWS, page_count,
                                  report.sessions[start:start + APPENDIX_ROWS])
 
     return render_pdf(pages, title=title)

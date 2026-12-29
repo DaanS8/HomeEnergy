@@ -30,6 +30,20 @@ The welcome discount ends on 30 July 2027, after the first contract year.
 
 A report needs every day of the month, the day before and the day after. Stored days are read first and missing days are fetched in memory. Incomplete data gives no estimate and lists the affected dates.
 
+## Reading the PDF
+
+The cost table itemizes the charges that change with imported kWh. **Overig** combines the rest, so the table still adds up to the household totals:
+
+| In Overig | Effect of charging |
+| --- | --- |
+| Subscription, data management | None, fixed per day |
+| Injection credit | None, kept equal in both columns |
+| Welcome discount | Only when its cap applies, because the cap depends on the import charges |
+
+To reconstruct the full household bill, run `ev-cost` or `cost`: both print every line separately. Pass `--billing-peak-kw` to include capacity and the grid tariff cap.
+
+The appendix checks the detection. Each chart covers at least 24 hours around one session and shows the measured household consumption in five-minute steps, the detected charging and the detection threshold. Shading marks the energy of that session billed in this month; other sessions in view have an outline only. The month's first and last charts stop two hours outside the month, where the detection data ends. Days without any detected session appear only when they fall within a neighbouring chart.
+
 ## Monthly Discord workflow
 
 [n8n-ev-report.json](../deploy/n8n/n8n-ev-report.json) runs at 08:00 on the 2nd for the previous month and sends a Dutch summary with a PDF to `admin`. To send another month, set `test_month` in **Settings** (for example `2026-10`), click **Run manually**, and clear it again.

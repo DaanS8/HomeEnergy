@@ -18,7 +18,7 @@ from home_energy.api.app import create_app
 from home_energy.billing import calculate_monthly_ev_cost, estimated_grid
 from home_energy.billing.calculation import HOUSEHOLD_TARIFF
 from home_energy.billing.monthly_ev import IncompleteMonthError, month_dates
-from home_energy.billing.monthly_pdf import _overview, _session_chart, daily_charging, render_monthly_ev_pdf
+from home_energy.billing.monthly_pdf import _bill_rows, _overview, _session_chart, daily_charging, render_monthly_ev_pdf
 from home_energy.billing.presentation import format_monthly_ev, write_monthly_ev_details
 from home_energy.billing.retrieval import retrieve_monthly_ev_cost
 from home_energy.prices.models import MARKET, TIMEZONE, DayAheadPriceDay, PriceInterval, day_bounds
@@ -258,11 +258,9 @@ class MonthlyEVTests(unittest.TestCase):
         self.assertEnergyAlmostEqual(report.sessions[0].energy_cost_eur, REFERENCE_POWER_KW * (D(".120") + D(".225")))
         self.assertEqual(daily_charging(report)[day], report.charging_kwh)
         page = Figure()
-        _session_chart(page, report.sessions[0], 100)
-        axes, = page.axes
-        self.assertEqual([bar.get_x() for bar in axes.containers[0]], [i / 4 for i in range(8)])
-        self.assertTrue(any('02:00 +02:00 → 02:00 +01:00' in text.get_text() for text in page.texts))
-        self.assertTrue(any('+01:00' in label.get_text() for label in axes.get_xticklabels()))
+        _session_chart(page, report, report.sessions[0], 100)
+        labels = [label.get_text() for label in page.axes[0].get_xticklabels()]
+        self.assertEqual([label for label in labels if label.startswith("02:00")], ["02:00\n+02", "02:00\n+01"])
         page.clear()
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
@@ -272,6 +270,38 @@ class MonthlyEVTests(unittest.TestCase):
             self.assertEqual(len(rows), 31 * 96 + 4)
             self.assertEqual(D(rows["2026-10-25T02:00+02:00"]["import_eur_per_kwh"]), D(".120"))
             self.assertEqual(D(rows["2026-10-25T02:00+01:00"]["import_eur_per_kwh"]), D(".225"))
+
+    def test_session_chart_shows_measured_consumption_around_the_detected_block(self):
+        midnight = day_bounds(SEPTEMBER)[0]
+        start, end = midnight + timedelta(days=2, hours=9), midnight + timedelta(days=2, hours=12)
+        undetected = start - timedelta(hours=5)
+
+        def powers(stamp):
+            if start <= stamp < end or undetected <= stamp < undetected + timedelta(hours=1):
+                return 3, 0
+            return D("0.4"), 0
+
+        # The second load is too short to be a session, so only the consumption line may show it.
+        report = calculate_monthly_ev_cost(SEPTEMBER, *snapshots(SEPTEMBER, powers))
+        page = Figure()
+        _session_chart(page, report, report.sessions[0], 100)
+        drawn = [dict(zip(*line.get_data(orig=True))) for line in page.axes[0].lines]
+        consumption, charging = (values for values in drawn if len(values) > 2)
+        self.assertEqual((min(consumption), max(consumption)),
+                         (start - timedelta(hours=10.5), end + timedelta(hours=10.5)))
+        inside, short, idle = (stamp + timedelta(minutes=30) for stamp in (start, undetected, end))
+        self.assertEqual([consumption[stamp] for stamp in (inside, short, idle)], [3, 3, .4])
+        self.assertEqual([charging[stamp] for stamp in (inside, short, idle)], [float(REFERENCE_POWER_KW), 0, 0])
+
+    def test_statement_groups_unaffected_charges_and_still_adds_up(self):
+        start = day_bounds(SEPTEMBER)[0]
+        usage, prices = snapshots(SEPTEMBER, lambda t: (3, 0) if start <= t < start + timedelta(hours=2) else (0, 0))
+        report = calculate_monthly_ev_cost(SEPTEMBER, usage, prices)
+        *rows, total = _bill_rows(report)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual((total.with_ev_eur, total.without_ev_eur),
+                         (sum(row.with_ev_eur for row in rows), sum(row.without_ev_eur for row in rows)))
+        self.assertEqual(total.change_eur, report.subtotal.change_eur)
 
     def test_separate_sessions_can_share_one_priced_quarter(self):
         first = day_bounds(SEPTEMBER)[0] + SAMPLE_INTERVAL

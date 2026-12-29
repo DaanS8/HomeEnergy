@@ -120,6 +120,7 @@ class MonthlyEVReport:
     without_ev: CostReport
     sessions: tuple[EVSession, ...]
     quarters: tuple[EVQuarter, ...]
+    consumption: tuple[tuple[datetime, Decimal], ...]
     tariff: EnergyVisionTariff
     unresolved_battery_kwh: Decimal
     unresolved_source_kwh: Decimal
@@ -321,7 +322,8 @@ def calculate_monthly_ev_cost(
                             export_rate(interval.price_eur_per_mwh, tariff))
         for day in dates for interval in prices[day].intervals
     }
-    detected = find_regions(sorted(readings.items()))
+    consumption = tuple(sorted(readings.items()))
+    detected = find_regions(consumption)
     regions = [(begin, end) for begin, end in detected if begin < stop and end > start]
     charging, energy_by_block = {}, {}
     for block, (begin, end) in enumerate(regions, 1):
@@ -377,6 +379,6 @@ def calculate_monthly_ev_cost(
                                 meter_source="FusionSolar estimate", billing_peak_kw=billing_peak_kw, tariff=tariff)
     without_ev = calculate_costs(dates[0], dates[-1], (q.without_ev for q in quarters), market,
                                  meter_source="FusionSolar estimate without EV", tariff=tariff)
-    return MonthlyEVReport(month, model, household, without_ev, tuple(sessions), tuple(quarters), tariff,
+    return MonthlyEVReport(month, model, household, without_ev, tuple(sessions), tuple(quarters), consumption, tariff,
                            sum(replay.unresolved_battery_kwh.values(), ZERO),
                            sum(replay.unresolved_source_kwh.values(), ZERO), following_import, following_injection)
