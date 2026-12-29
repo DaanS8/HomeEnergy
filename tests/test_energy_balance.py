@@ -1,11 +1,13 @@
 """Response integrity, original values, numeric precision and DST resolution."""
 
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from home_energy.usage.energy_balance import EnergyBalanceValidationError
 from home_energy.usage.constants import PLANT_ID
+from home_energy.usage.consumption import validate_complete_day
 from helpers import energy_payload, parsed_energy_day as parsed
 
 
@@ -101,6 +103,17 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(result.samples[0].observed_at, expected)
                 self.assertEqual([s.sample_index for s in result.samples], [0, 1])
                 self.assertEqual(result.samples[0].axis_label, label)
+
+    def test_repeated_autumn_hour_is_resolved_when_the_first_occurrence_is_labelled_dst(self):
+        day = date(2026, 10, 25)
+        start = datetime(2026, 10, 24, 22, tzinfo=timezone.utc)
+        stamps = [start + timedelta(minutes=5 * n) for n in range(300)]
+        local = [stamp.astimezone(ZoneInfo("Europe/Brussels")) for stamp in stamps]
+        labels = [f"{stamp:%Y-%m-%d %H:%M}" + (" DST" if stamp.dst() else "") for stamp in local]
+        result = parsed({"data": {"stationDn": PLANT_ID, "xAxis": labels, "usePower": ["1"] * 300,
+                                  "totalUsePower": "25"}}, day)
+        self.assertEqual([sample.observed_at for sample in result.samples], stamps)
+        validate_complete_day(result)
 
     def test_wrong_label_day_is_rejected(self):
         payload = energy_payload()

@@ -45,7 +45,7 @@ def _reading(value, field):
     return numeric, original
 
 
-def _timestamp(label: str, zone: ZoneInfo, day: date) -> datetime | None:
+def _timestamp(label: str, zone: ZoneInfo, day: date, *, has_dst_twin: bool) -> datetime | None:
     is_dst = label.endswith(" DST")
     text = label[:-4] if is_dst else label
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?", text):
@@ -70,6 +70,9 @@ def _timestamp(label: str, zone: ZoneInfo, day: date) -> datetime | None:
             continue
         if is_dst and candidate.dst() == timedelta(0):
             continue
+        # In the repeated autumn hour only the first occurrence is labelled DST.
+        if has_dst_twin and candidate.dst() != timedelta(0):
+            continue
         candidates.add(instant)
     return next(iter(candidates)) if len(candidates) == 1 else None
 
@@ -88,7 +91,8 @@ def parse_energy_balance(payload: dict, *, plant_id: str, day: date,
     if not isinstance(labels, list) or not labels or any(not isinstance(x, str) or not x.strip() for x in labels):
         raise EnergyBalanceValidationError("Response requires nonempty data.xAxis labels.")
     zone = ZoneInfo(timezone_name)
-    timestamps = [_timestamp(label, zone, day) for label in labels]
+    known = set(labels)
+    timestamps = [_timestamp(label, zone, day, has_dst_twin=f"{label} DST" in known) for label in labels]
     units = units if units is not None else {}
     if not isinstance(units, dict) or any(not isinstance(u, str) or not u.strip() for u in units.values()):
         raise EnergyBalanceValidationError("Verified units must be a mapping of names to nonempty unit strings.")

@@ -43,14 +43,7 @@ def calibrated_grid(day: EnergyBalanceDay) -> GridProfile:
             continue
         stamp, value = sample.observed_at, sample.value
         expected = start + sample.sample_index * SAMPLE_INTERVAL
-        if stamp is None:
-            # The feed labels the first occurrence "DST" and leaves the second
-            # unqualified. Accept that second label only at its ordered UTC slot.
-            local = expected.astimezone(ZONE)
-            if local.fold == 1 and sample.axis_label.replace('T', ' ') in (
-                    local.strftime('%Y-%m-%d %H:%M'), local.strftime('%Y-%m-%d %H:%M:%S')):
-                stamp = expected
-        elif stamp.utcoffset() is not None:
+        if stamp is not None and stamp.utcoffset() is not None:
             stamp = stamp.astimezone(timezone.utc)
         aligned = stamp == expected and start <= expected < end
         if sample.measurement == 'soc':
