@@ -271,7 +271,7 @@ for (const [file, offset, endpoint, status] of [
   assert.match(nodes['Send admin alert'].parameters.content, /\$json\.error/);
   assert(code('Evaluate response', {}, context).json.can_retry);
 
-  const pdf = readFileSync(new URL('../docs/data/ev-laden-2026-10-revised.pdf', import.meta.url));
+  const pdf = Buffer.from('%PDF-1.4\nfixture\n%%EOF\n');
   const attachment = { pdf: pdf.toString('base64'), pdf_filename: 'ev-laden-2026-10.pdf', pdf_mime_type: 'application/pdf' };
   const empty = {
     month: context.month, status: 'complete', timezone: 'Europe/Brussels', session_count: 0,
