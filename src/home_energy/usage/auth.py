@@ -17,7 +17,8 @@ import requests
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from .constants import LOGIN_HOST
+
+LOGIN_HOST = "eu5.fusionsolar.huawei.com"
 
 
 class FusionSolarError(RuntimeError):

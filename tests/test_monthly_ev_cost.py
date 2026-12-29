@@ -9,31 +9,29 @@ from decimal import Decimal as D
 from functools import partial
 from pathlib import Path
 from unittest.mock import DEFAULT, patch
-from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from matplotlib.figure import Figure
 
 from home_energy.api.app import create_app
-from home_energy.billing import calculate_monthly_ev_cost, estimated_grid
-from home_energy.billing.calculation import HOUSEHOLD_TARIFF
-from home_energy.billing.monthly_ev import IncompleteMonthError, month_dates
-from home_energy.billing.monthly_pdf import _bill_rows, _overview, _session_chart, daily_charging, render_monthly_ev_pdf
-from home_energy.billing.presentation import format_monthly_ev, write_monthly_ev_details
-from home_energy.billing.retrieval import retrieve_monthly_ev_cost
-from home_energy.prices.models import MARKET, TIMEZONE, DayAheadPriceDay, PriceInterval, day_bounds
-from home_energy.usage.constants import PLANT_ID
-from home_energy.usage.daily import analyse_daily_usage
+from home_energy.billing.grid import QUARTER, estimated_grid
+from home_energy.billing.tariff import TARIFFS
+from home_energy.days import day_bounds
+from home_energy.ev.cost import IncompleteMonthError, calculate_monthly_ev_cost, month_dates
+from home_energy.ev.detection import MODEL_VERSION, REFERENCE_POWER_KW, daily_charging
+from home_energy.ev.retrieval import retrieve_monthly_ev_cost
+from home_energy.home import MARKET, PLANT_ID, TIMEZONE, ZONE
+from home_energy.prices.models import DayAheadPriceDay, PriceInterval
+from home_energy.reports.ev_cost_pdf import _bill_rows, _overview, _session_chart, charging_by_day, render_monthly_ev_pdf
+from home_energy.reports.ev_cost_text import format_monthly_ev, write_monthly_ev_details
 from home_energy.usage.energy_balance import parse_energy_balance
-from home_energy.usage.ev import MODEL_VERSION, REFERENCE_POWER_KW, SAMPLE_INTERVAL
+from home_energy.usage.models import SAMPLE_INTERVAL
 from service_helpers import MemoryRepository
 
 
 SEPTEMBER = date(2026, 9, 1)
 OCTOBER = date(2026, 10, 1)
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
-QUARTER = timedelta(minutes=15)
-ZONE = ZoneInfo(TIMEZONE)
 MONTHLY_PATH = "/api/v1/reports/ev/monthly"
 
 
@@ -150,9 +148,9 @@ class MonthlyEVTests(unittest.TestCase):
 
         usage, prices = snapshots(SEPTEMBER, powers, lambda t: D(100) if t < start + timedelta(hours=2) else D(-50))
         for rate, expected in [(D('.06'), (D('1.00'), D('.33'))), (D('.20'), (D('1.13'), D('.38')))]:
-            with self.subTest(import_vat=rate):
-                report = calculate_monthly_ev_cost(SEPTEMBER, usage, prices,
-                                                   tariff=replace(HOUSEHOLD_TARIFF, import_vat_rate=rate))
+            tariffs = tuple(replace(tariff, vat_rate=rate) for tariff in TARIFFS)
+            with self.subTest(import_vat=rate), patch("home_energy.billing.tariff.TARIFFS", tariffs):
+                report = calculate_monthly_ev_cost(SEPTEMBER, usage, prices)
                 amounts = report.session_amounts_incl_vat
                 self.assertEqual(amounts, expected)
                 self.assertEqual(sum(amounts) + report.discount_change_incl_vat + report.session_rounding_eur,
@@ -232,10 +230,10 @@ class MonthlyEVTests(unittest.TestCase):
         self.assertTrue(first.touches_context_start)
         self.assertTrue(last.touches_context_end)
         self.assertEnergyAlmostEqual(report.charging_kwh, REFERENCE_POWER_KW * D("1.25"))
-        energy_by_day = daily_charging(report)
+        energy_by_day = charging_by_day(report)
         self.assertEqual(energy_by_day[SEPTEMBER], first.energy_kwh)
         self.assertEqual(energy_by_day[date(2026, 9, 30)], last.energy_kwh)
-        daily = sum(analyse_daily_usage(list(usage.values()), day, now=NOW).ev_total_kwh
+        daily = sum(daily_charging(list(usage.values()), day).total_kwh
                     for day in month_dates(SEPTEMBER))
         self.assertEnergyAlmostEqual(report.charging_kwh, daily)
 
@@ -256,7 +254,7 @@ class MonthlyEVTests(unittest.TestCase):
         report = calculate_monthly_ev_cost(OCTOBER, usage, prices)
         self.assertEnergyAlmostEqual(report.charging_kwh, REFERENCE_POWER_KW * 2)
         self.assertEnergyAlmostEqual(report.sessions[0].energy_cost_eur, REFERENCE_POWER_KW * (D(".120") + D(".225")))
-        self.assertEqual(daily_charging(report)[day], report.charging_kwh)
+        self.assertEqual(charging_by_day(report)[day], report.charging_kwh)
         page = Figure()
         _session_chart(page, report, report.sessions[0], 100)
         labels = [label.get_text() for label in page.axes[0].get_xticklabels()]
@@ -340,10 +338,10 @@ class MonthlyEVTests(unittest.TestCase):
                          [("Usage", SEPTEMBER), ("Market prices", SEPTEMBER),
                           ("Usage", missing_day), ("Usage context", OCTOBER)])
 
-    @patch("home_energy.billing.retrieval.DayAheadPriceClient")
-    @patch("home_energy.billing.retrieval.FusionSolarClient")
-    @patch("home_energy.billing.retrieval.DayAheadPriceRepository")
-    @patch("home_energy.billing.retrieval.EnergyBalanceRepository")
+    @patch("home_energy.billing.sources.DayAheadPriceClient")
+    @patch("home_energy.billing.sources.FusionSolarClient")
+    @patch("home_energy.ev.retrieval.DayAheadPriceRepository")
+    @patch("home_energy.ev.retrieval.EnergyBalanceRepository")
     def test_stored_only_and_memory_fallback(self, usage_repo, price_repo, fusion_client, price_client):
         powers = lambda stamp: (0, 0)
         usage, prices = snapshots(SEPTEMBER, powers)
@@ -382,7 +380,7 @@ class MonthlyEVTests(unittest.TestCase):
             return (D("2.4"), 0) if (stamp - start) % timedelta(days=1) < timedelta(hours=2) else (D("0.2"), 0)
 
         usage, prices = (first | second for first, second in zip(snapshots(SEPTEMBER, powers), snapshots(OCTOBER, powers)))
-        with patch.multiple("home_energy.billing.retrieval", EnergyBalanceRepository=lambda: MemoryRepository(usage.values()),
+        with patch.multiple("home_energy.ev.retrieval", EnergyBalanceRepository=lambda: MemoryRepository(usage.values()),
                             DayAheadPriceRepository=lambda: MemoryRepository(prices.values())):
             run = retrieve_monthly_ev_cost(OCTOBER, stored_only=True, now=NOW)
         report = run.report
@@ -397,7 +395,7 @@ class MonthlyEVTests(unittest.TestCase):
 
 class MonthlyEVApiTests(unittest.TestCase):
     def setUp(self):
-        repositories = patch.multiple("home_energy.billing.retrieval", EnergyBalanceRepository=DEFAULT,
+        repositories = patch.multiple("home_energy.ev.retrieval", EnergyBalanceRepository=DEFAULT,
                                       DayAheadPriceRepository=DEFAULT)
         mocked = repositories.start()
         self.addCleanup(repositories.stop)
@@ -469,7 +467,7 @@ class MonthlyEVApiTests(unittest.TestCase):
         self.assertEqual(D(report["with_ev_eur_incl_vat"]) - D(report["without_ev_eur_incl_vat"]),
                          D(report["cost_eur_incl_vat"]))
 
-        with patch('home_energy.billing.retrieval.calculate_monthly_ev_cost', wraps=calculate_monthly_ev_cost) as calculate:
+        with patch('home_energy.ev.retrieval.calculate_monthly_ev_cost', wraps=calculate_monthly_ev_cost) as calculate:
             response = self.post_month('2026-10', include_pdf=True)
         calculate.assert_called_once()
         self.assertEqual(response.status_code, 200)

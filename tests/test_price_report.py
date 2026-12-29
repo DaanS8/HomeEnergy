@@ -14,7 +14,7 @@ from home_energy.filling import FillError
 from home_energy.prices.analysis import PriceRange
 from home_energy.prices.entsoe import InvalidPriceDataError
 from home_energy.prices.ingestion import DayAheadPriceIngestionService
-from home_energy.prices.report import DayAheadReportService, ReportRequestError, warning_summary
+from home_energy.reports.day_ahead import DayAheadReportService, ReportRequestError, warning_summary
 from price_helpers import price_day
 from service_helpers import MemoryRepository, RecordingProvider, assert_png
 
@@ -52,7 +52,7 @@ class PriceReportTests(unittest.TestCase):
             finally:
                 figure.clear()
 
-        with patch("home_energy.prices.report.render_png", side_effect=capture_chart):
+        with patch("home_energy.reports.day_ahead.render_png", side_effect=capture_chart):
             report = self.service(DAY, hysteresis=Decimal("10.000"))
         self.assertEqual(str(report.hysteresis), "10.000")
         self.assertEqual(red_intervals, {17, 18})
@@ -91,7 +91,7 @@ class PriceReportTests(unittest.TestCase):
         self.assertEqual(self.provider.opened, 0)
 
     def test_render_failure_retry_uses_persisted_data_without_refetching(self):
-        with patch("home_energy.prices.report.render_png", side_effect=OSError("render failed")):
+        with patch("home_energy.reports.day_ahead.render_png", side_effect=OSError("render failed")):
             with self.assertRaises(OSError):
                 self.service(DAY)
         stored = self.repository.load_day(DAY)
@@ -132,7 +132,7 @@ class PriceReportTests(unittest.TestCase):
                              datetime(2026, 10, 25, 1, tzinfo=timezone.utc)),
                   PriceRange(datetime(2026, 10, 25, 22, tzinfo=timezone.utc),
                              datetime(2026, 10, 25, 23, tzinfo=timezone.utc)))
-        text = warning_summary(ranges, day, "Europe/Brussels")
+        text = warning_summary(ranges, day)
         self.assertIn("02:00 (+0200) tot 02:00 (+0100)", text)
         self.assertIn("2026-10-26 00:00", text)
         self.assertNotIn("**", text)

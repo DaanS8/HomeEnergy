@@ -1,4 +1,4 @@
-"""Completed EV reports use authoritative snapshots and survive failed retries."""
+"""Completed daily reports use authoritative snapshots and survive failed retries."""
 
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -6,11 +6,10 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from home_energy.filling import FillError
-from home_energy.usage.daily import DailyUsageRequestError
 from home_energy.usage.energy_balance import EnergyBalanceValidationError
 from home_energy.usage.ingestion import UsageConfigurationError, UsageIngestionService
 from home_energy.usage.models import DailyMetric
-from home_energy.usage.report import EVUsageReportService
+from home_energy.reports.daily_usage import DailyUsageReportService, DailyUsageRequestError
 from service_helpers import MemoryRepository, RecordingProvider, assert_png
 from usage_helpers import DAY, NOW, complete_energy_payload, complete_source_days
 
@@ -22,7 +21,7 @@ class UsageReportTests(unittest.TestCase):
         self.ingestion = UsageIngestionService(
             self.repository, client_factory=lambda: self.provider, now=lambda: NOW,
         )
-        self.service = EVUsageReportService(ingestion_service=self.ingestion)
+        self.service = DailyUsageReportService(ingestion_service=self.ingestion)
 
     def test_fresh_and_cached_reports_preserve_midnight_energy_and_skip_provider_on_replay(self):
         loads = [("2026-09-02 23:30", "2026-09-03 01:30", 2.4)]
@@ -31,23 +30,30 @@ class UsageReportTests(unittest.TestCase):
         second = self.service(DAY)
         self.assertEqual(first.usage, second.usage)
         self.assertEqual(first.usage.total_kwh, Decimal("42.750"))
-        self.assertEqual(first.usage.ev_total_kwh, Decimal("1.0795"))
-        self.assertEqual(len(first.usage.ev_blocks), 1)
+        self.assertEqual(first.ev.total_kwh, Decimal("1.0795"))
+        self.assertEqual(len(first.ev.blocks), 1)
         self.assertEqual(self.provider.requests, [DAY - timedelta(days=1), DAY, DAY + timedelta(days=1)])
         self.assertEqual(sorted(self.repository.days), self.provider.requests)
         self.assertEqual(self.provider.opened, self.provider.closed)
         assert_png(self, first.png)
         assert_png(self, second.png)
 
+    def test_home_without_ev_needs_only_the_requested_day(self):
+        report = DailyUsageReportService(ingestion_service=self.ingestion, has_ev=False)(DAY)
+        self.assertIsNone(report.ev)
+        self.assertEqual(report.usage.total_kwh, Decimal("42.750"))
+        self.assertEqual(self.provider.requests, [DAY])
+        assert_png(self, report.png)
+
     def test_default_is_two_days_ago_using_brussels_date_without_provider_credentials(self):
         self.repository.days = {day.day: day for day in complete_source_days()}
-        service = EVUsageReportService(
+        service = DailyUsageReportService(
             ingestion_service=self.ingestion,
             now=lambda: datetime(2026, 9, 3, 22, 30, tzinfo=timezone.utc),
         )
         report = service()
         self.assertEqual(report.usage.day, DAY)
-        self.assertEqual(report.usage.ev_blocks, ())
+        self.assertEqual(report.ev.blocks, ())
         assert_png(self, report.png)
         self.assertEqual(self.provider.opened, 0)
 
@@ -56,7 +62,7 @@ class UsageReportTests(unittest.TestCase):
             with self.subTest(offset=offset), self.assertRaises(DailyUsageRequestError):
                 self.service(NOW.date() + timedelta(days=offset))
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
-            EVUsageReportService(self.repository, now=lambda: datetime(2026, 9, 4))(DAY)
+            DailyUsageReportService(self.repository, now=lambda: datetime(2026, 9, 4))(DAY)
         self.assertEqual(self.repository.days, {})
         self.assertEqual(self.provider.opened, 0)
 
@@ -117,8 +123,8 @@ class UsageReportTests(unittest.TestCase):
         with patch.object(self.repository, "save_day", side_effect=competing_insert):
             report = self.service(DAY)
         self.assertEqual(report.usage.total_kwh, Decimal("99"))
-        self.assertEqual(report.usage.ev_total_kwh, Decimal("4.318"))
-        self.assertEqual(len(report.usage.ev_blocks), 1)
+        self.assertEqual(report.ev.total_kwh, Decimal("4.318"))
+        self.assertEqual(len(report.ev.blocks), 1)
 
     def test_missing_committed_day_cannot_produce_a_completed_report(self):
         self.repository.days = {day.day: day for day in complete_source_days()}
@@ -127,7 +133,7 @@ class UsageReportTests(unittest.TestCase):
                 self.service(DAY)
 
     def test_render_failure_retry_reuses_all_committed_days(self):
-        with patch("home_energy.usage.report.render_png", side_effect=OSError("render failed")):
+        with patch("home_energy.reports.daily_usage.render_png", side_effect=OSError("render failed")):
             with self.assertRaises(OSError):
                 self.service(DAY)
         before = self.repository.load_range(DAY - timedelta(days=1), DAY + timedelta(days=1))

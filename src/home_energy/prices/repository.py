@@ -3,8 +3,9 @@
 from datetime import date, timezone
 
 from ..database.schema import Repository
-from ..filling import validate_range
-from .models import MARKET, DayAheadPriceDay, PriceInterval
+from ..days import validate_range
+from ..home import MARKET
+from .models import DayAheadPriceDay, PriceInterval
 
 
 class DayAheadPriceRepository(Repository):
@@ -56,23 +57,3 @@ class DayAheadPriceRepository(Repository):
             days[row[0]].intervals.append(PriceInterval(row[5].astimezone(timezone.utc),
                                                       row[6].astimezone(timezone.utc), row[7]))
         return list(days.values())
-
-    def list_available_dates(self, start: date | None = None, end: date | None = None) -> list[date]:
-        if start is not None:
-            validate_range(start)
-        if end is not None:
-            validate_range(end)
-        if start is not None and end is not None:
-            validate_range(start, end)
-        clauses, values = ["market = %s"], [MARKET]
-        if start is not None:
-            clauses.append("selected_date >= %s")
-            values.append(start)
-        if end is not None:
-            clauses.append("selected_date <= %s")
-            values.append(end)
-        with self._connection() as connection:
-            return [row[0] for row in connection.execute(
-                "SELECT selected_date FROM day_ahead_price_days WHERE " + " AND ".join(clauses) +
-                " ORDER BY selected_date", values,
-            ).fetchall()]

@@ -6,16 +6,33 @@ import time
 from datetime import date as Date, datetime, time as Time
 from pathlib import Path
 from urllib.parse import quote, urlencode
-from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import dotenv_values
 
-from .auth import AuthenticationError, FusionSolarError, SessionExpiredError, WebAuthentication
-from .constants import (
-    DATE_STR_FORMAT, PLANT_ID, PLANT_TIMEZONE, PORTAL_HOST,
-    REQUEST_HEADERS, REQUEST_URL, TIME_DIM, TIME_ZONE,
-)
+from ..home import PLANT_ID, TIMEZONE, ZONE
+from .auth import FusionSolarError, SessionExpiredError, WebAuthentication
+
+
+PORTAL_HOST = "uni004eu5.fusionsolar.huawei.com"
+REQUEST_URL = f"https://{PORTAL_HOST}/rest/pvms/web/station/v3/overview/energy-balance"
+TIME_DIM = 2
+DATE_STR_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+# Browser-observed provider fields; their winter interpretation is unverified.
+TIME_ZONE = "2.0"
+
+REQUEST_HEADERS = {
+    "Accept": "application/json",
+    "X-Requested-With": "XMLHttpRequest",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "X-Non-Renewal-Session": "true",
+    "X-Timezone-Offset": "120",
+}
 
 
 def load_config(path=None):
@@ -52,7 +69,7 @@ def load_config(path=None):
 
 
 class FusionSolarClient:
-    """Authenticated daily requests using the shared plant constants."""
+    """Authenticated daily requests for our plant."""
 
     def __init__(self, config, timeout=30):
         self.config = config
@@ -87,19 +104,19 @@ class FusionSolarClient:
 
     @property
     def timezone(self):
-        return PLANT_TIMEZONE
+        return TIMEZONE
 
     def request_url_for(self, date):
         """Return the URL used by get_energy_balance, for comparison with the UI."""
         day = Date.fromisoformat(date) if isinstance(date, str) else date
         if not isinstance(day, Date) or isinstance(day, datetime):
             raise ValueError("date must be a datetime.date or YYYY-MM-DD string.")
-        instant = datetime.combine(day, Time.min, ZoneInfo(PLANT_TIMEZONE))
+        instant = datetime.combine(day, Time.min, ZONE)
         query = urlencode({
             "stationDn": PLANT_ID,
             "timeDim": TIME_DIM,
             "timeZone": TIME_ZONE,
-            "timeZoneStr": PLANT_TIMEZONE,
+            "timeZoneStr": TIMEZONE,
             "queryTime": int(instant.timestamp() * 1000),
             "dateStr": instant.strftime(DATE_STR_FORMAT),
             "_": time.time_ns() // 1_000_000,
@@ -163,4 +180,3 @@ class FusionSolarClient:
 
     def __exit__(self, *_):
         self.close()
-

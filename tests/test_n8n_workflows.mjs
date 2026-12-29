@@ -1,6 +1,6 @@
 // Offline checks of exported workflow logic; n8n globals are supplied as fixtures.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 const dateTime = {
   fromISO(date) {
@@ -32,17 +32,9 @@ const nowAt = instant => ({
 });
 const now = nowAt('2026-10-12T12:00:00Z');
 const allIds = new Set();
-for (const [file, offset, endpoint, status] of [
-  ['n8n-day-ahead-admin.json', 1, '/api/v1/reports/day-ahead', 'warning'],
-  ['n8n-ev-usage.json', -2, '/api/v1/reports/ev/daily', 'complete'],
-]) {
-  const path = new URL(`../deploy/n8n/${file}`, import.meta.url);
-  if (!existsSync(path) && file === 'n8n-day-ahead-admin.json') {
-    console.log(`SKIP ${file}: workflow removed from workspace`);
-    continue;
-  }
-  const workflow = JSON.parse(readFileSync(path, 'utf8'));
-  const ev = file === 'n8n-ev-usage.json';
+const load = file => JSON.parse(readFileSync(new URL(`../deploy/n8n/${file}`, import.meta.url), 'utf8'));
+{
+  const workflow = load('daily-usage.json');
   const nodes = Object.fromEntries(workflow.nodes.map(node => [node.name, node]));
   assert.equal(workflow.active, false);
   assert.equal(workflow.settings.timezone, 'Europe/Brussels');
@@ -56,16 +48,10 @@ for (const [file, offset, endpoint, status] of [
   }
   const settings = Object.fromEntries(nodes.Settings.parameters.assignments.assignments.map(a => [a.name, a.value]));
   assert.equal(settings.test_date, '');
-  if (ev) {
-    assert(!('admin_channel_id' in settings));
-    assert(!nodes.Settings.notes.includes('1532856135546044607'));
-    assert.equal(settings.start_date, '2026-09-01');
-  } else {
-    assert.equal(settings.date_offset_days, offset);
-  }
+  assert.equal(settings.start_date, '2026-09-01');
   for (const node of workflow.nodes.filter(n => n.type === 'n8n-nodes-base.discord')) {
-    assert.equal(node.parameters.channelId.value, !ev ? '={{ $json.admin_channel_id }}'
-      : node.name === 'Send admin alert' ? '1532856135546044607' : '1563919880233689248');
+    assert.equal(node.parameters.channelId.value,
+      node.name === 'Send admin alert' ? '1532856135546044607' : '1563919880233689248');
     assert.equal(node.parameters.operation, 'send');
   }
   const run = (name, json, context = json, binary = {}, clock = now) => {
@@ -74,8 +60,7 @@ for (const [file, offset, endpoint, status] of [
       json, clock, dateTime, lookup, binary, { all: () => [{ json }] },
     );
   };
-  const sendReport = ev ? 'Send usage report' : 'Send image to admin';
-  const selectDate = json => ev ? run('Report dates', json)[0].json : json;
+  const selectDate = json => run('Report dates', json)[0].json;
   const expression = (source, json) => new Function('$json', `return (${source.slice(3, -2)});`)(json);
   // Follow the exported IF conditions and connections. A correct evaluation
   // is useful only if the workflow actually routes it to delivery or retry.
@@ -103,15 +88,15 @@ for (const [file, offset, endpoint, status] of [
     return visited;
   };
   const scheduled = run('Request context', selectDate(settings)).json;
-  assert.equal(scheduled.date, offset === 1 ? '2026-10-13' : '2026-10-10');
+  assert.equal(scheduled.date, '2026-10-10');
   assert.equal(scheduled.attempt, 1);
   const override = run('Request context', selectDate({
     ...settings, test_date: '2026-09-02', base_url: 'http://home-energy.test/',
-    guild_id: 'test-guild', admin_channel_id: 'test-admin',
+    guild_id: 'test-guild',
   })).json;
   assert.equal(override.date, '2026-09-02');
   assert.equal(nodes['Prepare report'].parameters.method, 'POST');
-  assert.equal(expression(nodes['Prepare report'].parameters.url, override), `http://home-energy.test${endpoint}`);
+  assert.equal(expression(nodes['Prepare report'].parameters.url, override), 'http://home-energy.test/api/v1/reports/usage/daily');
   assert.equal(expression(nodes['Prepare report'].parameters.jsonBody, override).date, override.date);
   // Even if the default offset changes on a retry, the originally selected date stays fixed.
   const retry = run('Request context', { ...override, date_offset_days: -3 }).json;
@@ -119,13 +104,13 @@ for (const [file, offset, endpoint, status] of [
   assert.equal(retry.attempt, 2);
   assert.throws(() => run('Request context', selectDate({ ...settings, test_date: '2026-02-30' })));
   const png = {
-    date: override.date, status, image: 'iVBORw0KGgoAAA', image_filename: 'report.png',
-    image_mime_type: 'image/png', total_kwh: '42.750', ev_total_kwh: '0', ev_blocks: [], warning: 'van 18:00 tot 19:00',
+    date: override.date, status: 'complete', image: 'iVBORw0KGgoAAA', image_filename: 'report.png',
+    image_mime_type: 'image/png', total_kwh: '42.750', ev: { total_kwh: '0', blocks: [] },
   };
   const complete = run('Evaluate response', { statusCode: 200, body: png }, override).json;
   assert(complete.complete);
-  assert.deepEqual(route(complete), ['Report ready', 'Decode PNG', 'Report and attachment', sendReport,
-    ...(ev ? ['Loop over days'] : [])]);
+  assert.deepEqual(route(complete), ['Report ready', 'Decode PNG', 'Report and attachment', 'Send usage report',
+    'Loop over days']);
   assert(!run('Evaluate response', { statusCode: 200, body: { ...png, date: '2026-09-03' } }, override).json.complete);
   assert(!run('Evaluate response', { statusCode: 200, body: { ...png, image: 'corrupt' } }, override).json.complete);
   const failure = { statusCode: 503, body: { status: 'error', retryable: true, code: 'database_unavailable' } };
@@ -140,79 +125,97 @@ for (const [file, offset, endpoint, status] of [
   const binary = { image_file: { id: 'binary-file' } };
   const attachment = run('Report and attachment', {}, { body: png, ...override }, binary);
   assert.equal(attachment.binary, binary);
-  assert.equal(attachment.json.admin_channel_id, ev ? undefined : 'test-admin');
   assert.equal(attachment.json.guild_id, 'test-guild');
-  assert.equal(ev ? nodes[sendReport].parameters.channelId.value
-    : expression(nodes[sendReport].parameters.channelId.value, attachment.json),
-  ev ? '1563919880233689248' : 'test-admin');
   assert(!('image' in attachment.json));
-  assert.deepEqual(nodes[sendReport].parameters.files.values, [{ inputFieldName: 'image_file' }]);
-  if (ev) {
-    const summary = nodes[sendReport].parameters.content.split('\n').slice(1).join('\n')
-      .replace(/{{(.+?)}}/g, (_, source) => new Function('$json', `return ${source}`)(
-        { total_kwh: '21.41', ev_total_kwh: '4.138083333333333333333333333' }));
-    assert.equal(summary, 'Totaal: 21.41 kWh · Geschat EV-verbruik: 4.14 kWh');
-    const next = (source, output = 0) => workflow.connections[source].main[output].map(edge => edge.node);
-    assert.deepEqual(next('Run manually'), ['Backfill mode']);
-    assert.deepEqual(next('Backfill mode'), ['Settings']);
-    assert.equal(nodes.Settings.parameters.includeOtherFields, true);
-    assert.deepEqual(next('Daily schedule'), ['Settings']);
-    assert.deepEqual(next('Settings'), ['Report dates']);
-    assert.deepEqual(next('Report dates'), ['Loop over days']);
-    assert.equal(nodes['Loop over days'].type, 'n8n-nodes-base.splitInBatches');
-    assert.equal(nodes['Loop over days'].typeVersion, 3);
-    assert.equal(nodes['Loop over days'].parameters.batchSize, 1);
-    assert.equal(nodes['Loop over days'].parameters.options.reset, false);
-    assert.deepEqual(next('Loop over days', 0), []);
-    assert.deepEqual(next('Loop over days', 1), ['Request context']);
-    const manual = { ...run('Backfill mode', {}).json, ...settings };
-    const dates = run('Report dates', manual);
-    assert.equal(dates.length, 40);
-    assert.equal(dates[0].json.date, '2026-09-01');
-    assert.equal(dates.at(-1).json.date, '2026-10-10');
-    assert.equal(new Set(dates.map(item => item.json.date)).size, 40);
-    // Every date gets its own first attempt; a failed report retries that date
-    // before returning to the outer loop after successful delivery.
-    for (const item of dates) {
-      const first = run('Request context', item.json).json;
-      assert.equal(first.attempt, 1);
-      assert.deepEqual(item.pairedItem, { item: 0 });
-      const failed = run('Evaluate response', failure, first).json;
-      assert.equal(route(failed).at(-1), 'Request context');
-      const retry = run('Request context', failed).json;
-      assert.equal(retry.date, first.date);
-      assert.equal(retry.attempt, 2);
-      const sent = run('Evaluate response', { statusCode: 200, body: { ...png, date: retry.date } }, retry).json;
-      assert.equal(route(sent).at(-1), 'Loop over days');
-    }
-    assert.equal(run('Report dates', { ...manual, test_date: '2026-09-02' }).length, 1);
-    assert.throws(() => run('Report dates', { ...manual, test_date: '2026-10-11' }));
-    assert.throws(() => run('Report dates', { ...manual, start_date: '2026-09-31' }));
-    assert.deepEqual(run('Report dates', { ...manual, start_date: '2026-10-11' }), []);
-    // Brussels has already crossed midnight although UTC is still October 12.
-    const midnight = nowAt('2026-10-12T22:30:00Z');
-    assert.equal(run('Report dates', settings, settings, {}, midnight)[0].json.date, '2026-10-11');
-    const dstDates = run('Report dates', { ...manual, start_date: '2026-10-24' }, manual, {},
-      nowAt('2026-10-29T12:00:00Z')).map(item => item.json.date);
-    assert.deepEqual(dstDates, ['2026-10-24', '2026-10-25', '2026-10-26', '2026-10-27']);
-    console.log('PASS EV backfill: 40 ordered days, daily-only schedule, per-day retries, inclusive bounds, Brussels midnight and DST');
+  assert.deepEqual(nodes['Send usage report'].parameters.files.values, [{ inputFieldName: 'image_file' }]);
+  const message = json => nodes['Send usage report'].parameters.content.slice(1)
+    .replace(/{{(.+?)}}/g, (_, source) => new Function('$json', 'DateTime', `return ${source}`)(json, dateTime));
+  assert.equal(message({ date: '2026-10-10', total_kwh: '21.41', ev: { total_kwh: '4.138083333333333333333333333' } }),
+    'Energieverbruik en EV-laden 10-10-2026\nTotaal: 21.41 kWh · Geschat EV-verbruik: 4.14 kWh');
+  assert.equal(message({ date: '2026-10-10', total_kwh: '21.41', ev: null }),
+    'Energieverbruik 10-10-2026\nTotaal: 21.41 kWh');
+  const next = (source, output = 0) => workflow.connections[source].main[output].map(edge => edge.node);
+  assert.deepEqual(next('Run manually'), ['Backfill mode']);
+  assert.deepEqual(next('Backfill mode'), ['Settings']);
+  assert.equal(nodes.Settings.parameters.includeOtherFields, true);
+  assert.deepEqual(next('Daily schedule'), ['Settings']);
+  assert.deepEqual(next('Settings'), ['Report dates']);
+  assert.deepEqual(next('Report dates'), ['Loop over days']);
+  assert.equal(nodes['Loop over days'].type, 'n8n-nodes-base.splitInBatches');
+  assert.equal(nodes['Loop over days'].typeVersion, 3);
+  assert.equal(nodes['Loop over days'].parameters.batchSize, 1);
+  assert.equal(nodes['Loop over days'].parameters.options.reset, false);
+  assert.deepEqual(next('Loop over days', 0), []);
+  assert.deepEqual(next('Loop over days', 1), ['Request context']);
+  const manual = { ...run('Backfill mode', {}).json, ...settings };
+  const dates = run('Report dates', manual);
+  assert.equal(dates.length, 40);
+  assert.equal(dates[0].json.date, '2026-09-01');
+  assert.equal(dates.at(-1).json.date, '2026-10-10');
+  assert.equal(new Set(dates.map(item => item.json.date)).size, 40);
+  // Every date gets its own first attempt; a failed report retries that date
+  // before returning to the outer loop after successful delivery.
+  for (const item of dates) {
+    const first = run('Request context', item.json).json;
+    assert.equal(first.attempt, 1);
+    assert.deepEqual(item.pairedItem, { item: 0 });
+    const failed = run('Evaluate response', failure, first).json;
+    assert.equal(route(failed).at(-1), 'Request context');
+    const retry = run('Request context', failed).json;
+    assert.equal(retry.date, first.date);
+    assert.equal(retry.attempt, 2);
+    const sent = run('Evaluate response', { statusCode: 200, body: { ...png, date: retry.date } }, retry).json;
+    assert.equal(route(sent).at(-1), 'Loop over days');
   }
-  // Check syntax of every exported expression, including message templates and request bodies.
-  function check(value) {
-    if (typeof value === 'string' && value.startsWith('=')) {
-      for (const [, expression] of value.matchAll(/{{([\s\S]*?)}}/g)) {
-        new Function('$json', 'DateTime', '$', `return (${expression});`);
-      }
-    } else if (value && typeof value === 'object') {
-      Object.values(value).forEach(check);
-    }
-  }
-  workflow.nodes.forEach(check);
-  console.log(`PASS ${file}: connections, destinations, dates, bounded retries, PNG validation and attachments`);
+  assert.equal(run('Report dates', { ...manual, test_date: '2026-09-02' }).length, 1);
+  assert.throws(() => run('Report dates', { ...manual, test_date: '2026-10-11' }));
+  assert.throws(() => run('Report dates', { ...manual, start_date: '2026-09-31' }));
+  assert.deepEqual(run('Report dates', { ...manual, start_date: '2026-10-11' }), []);
+  // Brussels has already crossed midnight although UTC is still October 12.
+  const midnight = nowAt('2026-10-12T22:30:00Z');
+  assert.equal(run('Report dates', settings, settings, {}, midnight)[0].json.date, '2026-10-11');
+  const dstDates = run('Report dates', { ...manual, start_date: '2026-10-24' }, manual, {},
+    nowAt('2026-10-29T12:00:00Z')).map(item => item.json.date);
+  assert.deepEqual(dstDates, ['2026-10-24', '2026-10-25', '2026-10-26', '2026-10-27']);
+  console.log('PASS daily-usage.json backfill: 40 ordered days, daily-only schedule, per-day retries, inclusive bounds, Brussels midnight and DST');
+  console.log('PASS daily-usage.json: connections, destinations, dates, bounded retries, PNG validation and attachments');
 }
 
 {
-  const file = new URL('../deploy/n8n/n8n-ev-report.json', import.meta.url);
+  const workflow = load('day-ahead-prices.json');
+  const nodes = Object.fromEntries(workflow.nodes.map(node => [node.name, node]));
+  const next = (source, output = 0) => workflow.connections[source].main[output].map(edge => edge.node);
+  const channels = Object.fromEntries(workflow.nodes.filter(node => node.type === 'n8n-nodes-base.discord')
+    .map(node => [node.name, node.parameters.channelId.value]));
+  assert.deepEqual(channels, { 'Send daily digest': '1532856098086850680', 'Send Warning': '1532853070852129010',
+    'Send admin alert': '1532856135546044607' });
+  assert.deepEqual(next('Report and attachment'), ['Send daily digest', 'Is Warning']);
+  assert.deepEqual([next('Is Warning', 0), next('Is Warning', 1)], [['Send Warning'], []]);
+  assert.deepEqual([next('Retry allowed', 0), next('Retry allowed', 1)], [['Wait 10 minutes'], ['Send admin alert']]);
+  const evaluate = (json, attempt) => new Function('$json', '$', nodes['Evaluate response'].parameters.jsCode)(
+    json, () => ({ item: { json: { attempt } } })).json;
+  for (const status of ['success', 'warning']) {
+    assert(evaluate({ statusCode: 200, body: { status, image: 'iVBORw0KGgo' } }, 1).complete);
+  }
+  const failure = { statusCode: 503, body: { status: 'error', retryable: true } };
+  assert.deepEqual([evaluate(failure, 5).can_retry, evaluate(failure, 6).can_retry], [true, false]);
+  console.log('PASS day-ahead-prices.json: destinations, warning route and bounded retries');
+}
+
+// Check syntax of every exported expression, including message templates and request bodies.
+function check(value) {
+  if (typeof value === 'string' && value.startsWith('=')) {
+    for (const [, expression] of value.matchAll(/{{([\s\S]*?)}}/g)) {
+      new Function('$json', 'DateTime', '$', `return (${expression});`);
+    }
+  } else if (value && typeof value === 'object') {
+    Object.values(value).forEach(check);
+  }
+}
+for (const file of ['daily-usage.json', 'day-ahead-prices.json', 'monthly-ev-cost.json']) load(file).nodes.forEach(check);
+
+{
+  const file = new URL('../deploy/n8n/monthly-ev-cost.json', import.meta.url);
   const monthly = JSON.parse(readFileSync(file, 'utf8'));
   const nodes = Object.fromEntries(monthly.nodes.map(node => [node.name, node]));
   const next = (name, output = 0) => monthly.connections[name].main[output].map(edge => edge.node);
@@ -353,5 +356,5 @@ for (const [file, offset, endpoint, status] of [
       node.name === 'Send admin alert' ? '1532856135546044607' : '1587558040419303608');
   }
   assert.equal(expression(nodes['Send monthly report'].parameters.content, rendered), rendered.content);
-  console.log('PASS n8n-ev-report.json: Brussels month selection, bounded retries, source dates, one Dutch summary and one PDF');
+  console.log('PASS monthly-ev-cost.json: Brussels month selection, bounded retries, source dates, one Dutch summary and one PDF');
 }

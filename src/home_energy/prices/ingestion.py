@@ -3,17 +3,17 @@
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
-from zoneinfo import ZoneInfo
 
-from ..filling import FillResult, fill_missing_days, validate_range
+from ..days import validate_range
+from ..filling import FillResult, fill_missing_days
+from ..home import ZONE
 from .entsoe import DayAheadPriceClient
-from .models import TIMEZONE
 from .repository import DayAheadPriceRepository
 
 
 def validate_price_range(start, end=None, now=None):
     end = validate_range(start, end)
-    today = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(TIMEZONE)).date()
+    today = (now or datetime.now(timezone.utc)).astimezone(ZONE).date()
     if end > today + timedelta(days=1):
         raise ValueError("Price fills support past dates, today, and tomorrow only.")
     return end

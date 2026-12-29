@@ -1,11 +1,12 @@
 """External-boundary fakes for exercising real ingestion and report services."""
 
 from copy import deepcopy
+from datetime import date
 from io import BytesIO
 
 from PIL import Image
 
-from home_energy.usage.constants import PLANT_ID, PLANT_TIMEZONE
+from home_energy.home import PLANT_ID, TIMEZONE
 
 
 class MemoryRepository:
@@ -34,7 +35,7 @@ class RecordingProvider:
     """Record paid/network requests and session lifetime, with configurable data."""
 
     plant_id = PLANT_ID
-    timezone = PLANT_TIMEZONE
+    timezone = TIMEZONE
 
     def __init__(self, fetch):
         self.fetch = fetch
@@ -67,3 +68,7 @@ def assert_png(test, data):
         test.assertGreater(image.height, 0)
         test.assertTrue(any(low != high for low, high in image.convert("RGB").getextrema()),
                         "The report image is blank")
+
+
+def stored_days(repository):
+    return [day.day for day in repository.load_range(date(2000, 1, 1), date(2030, 1, 1))]

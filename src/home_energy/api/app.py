@@ -11,13 +11,14 @@ from time import perf_counter
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 
-from ..billing.retrieval import MonthlyEVRun, retrieve_monthly_ev_cost
 from ..database import initialize_schema
 from ..database.connection import connect
-from ..prices.report import DayAheadReportService, PriceReport
-from ..usage.report import EVUsageReport, EVUsageReportService
+from ..ev.retrieval import MonthlyEVRun, retrieve_monthly_ev_cost
+from ..home import HAS_EV
+from ..reports.daily_usage import DailyUsageReport, DailyUsageReportService
+from ..reports.day_ahead import DayAheadReportService, PriceReport
 from .errors import error_response, register_error_handlers
-from .routes import router
+from .routes import ev_router, router
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -33,7 +34,7 @@ def check_database() -> None:
 
 
 def create_app(*, report_service: Callable[[date, Decimal], PriceReport] | None = None,
-               ev_report_service: Callable[[date | None], EVUsageReport] | None = None,
+               usage_report_service: Callable[[date | None], DailyUsageReport] | None = None,
                monthly_ev_report_service: Callable[[date], MonthlyEVRun] | None = None,
                readiness_probe: Callable[[], None] | None = None,
                schema_initializer: Callable[[], None] | None = None) -> FastAPI:
@@ -54,12 +55,14 @@ def create_app(*, report_service: Callable[[date, Decimal], PriceReport] | None 
                   openapi_tags=[{"name": "reports", "description": "Prepare completed energy reports."},
                                 {"name": "health", "description": "Process and database health."}])
     app.state.report_service = report_service if report_service is not None else DayAheadReportService()
-    app.state.ev_report_service = ev_report_service if ev_report_service is not None else EVUsageReportService()
+    app.state.usage_report_service = usage_report_service if usage_report_service is not None else DailyUsageReportService()
     app.state.monthly_ev_report_service = (monthly_ev_report_service if monthly_ev_report_service is not None
                                            else retrieve_monthly_ev_cost)
     app.state.readiness_probe = readiness_probe if readiness_probe is not None else check_database
     register_error_handlers(app)
     app.include_router(router)
+    if HAS_EV:
+        app.include_router(ev_router)
 
     @app.middleware("http")
     async def request_outcome(request: Request, call_next):

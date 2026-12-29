@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import requests
 
-from home_energy.usage.constants import PLANT_ID
+from home_energy.home import PLANT_ID
 from home_energy.usage.fusionsolar import FusionSolarClient, load_config
 from helpers import URL, config
 

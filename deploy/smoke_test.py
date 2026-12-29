@@ -79,8 +79,8 @@ def main():
         def report(day, threshold="328"):
             return post_report("/api/v1/reports/day-ahead", {"date": day, "threshold_eur_per_mwh": threshold})
 
-        def ev_report(day):
-            return post_report("/api/v1/reports/ev/daily", {"date": day})
+        def usage_report(day):
+            return post_report("/api/v1/reports/usage/daily", {"date": day})
 
         try:
             docker("up", "-d", "--wait", "--wait-timeout", "120")
@@ -89,13 +89,14 @@ def main():
             assert requests.get(base + "/health/live", timeout=10).json() == {"status": "ok"}
             schema = requests.get(base + "/openapi.json", timeout=10).json()
             assert "/api/v1/reports/day-ahead" in schema["paths"]
-            assert "/api/v1/reports/ev/daily" in schema["paths"]
+            assert "/api/v1/reports/usage/daily" in schema["paths"]
             assert schema["info"]["version"] == args.expected_version
             invalid = requests.post(base + "/api/v1/reports/day-ahead", json={"date": "bad"}, timeout=10)
             assert invalid.status_code == 422 and not invalid.json()["retryable"]
             seed = '''from datetime import date, datetime, timezone
 from decimal import Decimal
-from home_energy.prices.models import DayAheadPriceDay, PriceInterval, day_bounds, interval_duration
+from home_energy.days import day_bounds
+from home_energy.prices.models import DayAheadPriceDay, PriceInterval, interval_duration
 from home_energy.prices.repository import DayAheadPriceRepository
 day = date(2000, 1, 1)
 start, end = day_bounds(day)
@@ -109,7 +110,7 @@ DayAheadPriceRepository().save_day(DayAheadPriceDay(day, "BE", "Europe/Brussels"
             docker("exec", "-T", "app", "python", "-", input=seed)
             usage_seed = '''from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
-from home_energy.usage.constants import PLANT_ID
+from home_energy.home import PLANT_ID
 from home_energy.usage.energy_balance import parse_energy_balance
 from home_energy.usage.repository import EnergyBalanceRepository
 zone = ZoneInfo("Europe/Brussels")
@@ -136,22 +137,22 @@ for offset in range(-1, 4):
             assert first["status"] == "success" and first["warning"] is None
             warning, _ = report("2000-01-01", "50")
             assert warning["status"] == "warning" and warning["high_price_ranges"]
-            usage, _ = ev_report("2000-01-01")
+            usage, _ = usage_report("2000-01-01")
             assert usage["status"] == "complete" and usage["total_kwh"] == "42.750"
-            assert usage["ev_total_kwh"] == "1.0795" and len(usage["ev_blocks"]) == 1
+            assert usage["ev"]["total_kwh"] == "1.0795" and len(usage["ev"]["blocks"]) == 1
             assert len(usage["consumption"]) == 288
-            assert usage["ev_blocks"][0]["end_at"] == "2000-01-02T00:00:00+01:00"
-            cached_usage, _ = ev_report("2000-01-01")
-            assert cached_usage["ev_total_kwh"] == usage["ev_total_kwh"]
-            no_charge, _ = ev_report("2000-01-03")
-            assert no_charge["ev_total_kwh"] == "0" and no_charge["ev_blocks"] == []
+            assert usage["ev"]["blocks"][0]["end_at"] == "2000-01-02T00:00:00+01:00"
+            cached_usage, _ = usage_report("2000-01-01")
+            assert cached_usage["ev"]["total_kwh"] == usage["ev"]["total_kwh"]
+            no_charge, _ = usage_report("2000-01-03")
+            assert no_charge["ev"]["total_kwh"] == "0" and no_charge["ev"]["blocks"] == []
             docker("restart", "db", "app")
             ready()
             again, _ = report("2000-01-01")
             assert first["fetched_at"] == again["fetched_at"]
-            usage_again, _ = ev_report("2000-01-01")
+            usage_again, _ = usage_report("2000-01-01")
             assert usage_again["consumption"] == usage["consumption"]
-            assert usage_again["ev_total_kwh"] == usage["ev_total_kwh"]
+            assert usage_again["ev"]["total_kwh"] == usage["ev"]["total_kwh"]
             docker("stop", "db")
             unavailable = requests.get(base + "/health/ready", timeout=15)
             assert unavailable.status_code == 503 and unavailable.json()["code"] == "database_unavailable"

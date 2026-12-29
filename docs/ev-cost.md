@@ -17,7 +17,7 @@ Prices are ENTSO-E day-ahead prices per quarter, joined on UTC instants:
 | Import | `(1.05 × P + 15) ÷ 1,000` |
 | Injection | `(P − 15) ÷ 1,000` |
 
-Import also carries certificates, distribution, excise and VAT. The tariff is in [`billing/calculation.py`](../src/home_energy/billing/calculation.py) and covers full months from August 2026 through December 2027. Add the 2028 rates before reporting on later months.
+Import also carries certificates, distribution, excise and VAT. The tariff is in [`billing/tariff.py`](../src/home_energy/billing/tariff.py), one row per change, and covers full months from August 2026 through December 2027. Add the 2028 rates before reporting on later months.
 
 ### Example: 10 kWh from the grid in December 2026
 
@@ -88,7 +88,7 @@ The appendix checks the detection. Each chart covers at least 24 hours around on
 
 ## Monthly Discord workflow
 
-[n8n-ev-report.json](../deploy/n8n/n8n-ev-report.json) runs at 08:00 on the 2nd for the previous month and sends a Dutch summary with a PDF to `admin`. To send another month, set `test_month` in **Settings** (for example `2026-10`), click **Run manually**, and clear it again.
+[monthly-ev-cost.json](../deploy/n8n/monthly-ev-cost.json) runs at 08:00 on the 2nd for the previous month and sends a Dutch summary with a PDF to Discord. To send another month, set `test_month` in **Settings** (for example `2026-10`), click **Run manually**, and clear it again.
 
 ## Commands
 

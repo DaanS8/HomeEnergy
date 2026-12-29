@@ -12,15 +12,16 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 
-from home_energy.usage import EnergyBalanceRepository
+from home_energy.usage.consumption import total_kwh
+from home_energy.usage.repository import EnergyBalanceRepository
 from home_energy.database import connect
-from home_energy.usage.constants import PLANT_ID
+from home_energy.home import PLANT_ID
 from home_energy.usage.ingestion import UsageIngestionService
 from home_energy.filling import FillError
 from home_energy.usage.energy_balance import EnergyBalanceValidationError
 from helpers import energy_payload, parsed_energy_day as parsed
 from usage_helpers import complete_energy_payload
-from service_helpers import RecordingProvider
+from service_helpers import RecordingProvider, stored_days
 
 
 def stored_payload(day=date(2026, 10, 10)):
@@ -98,7 +99,7 @@ class RepositoryIntegrationTests(unittest.TestCase):
                 source = parsed(payload, day=selected)
                 self.assertTrue(self.repository.save_day(source))
                 loaded = self.repository.load_day(selected)
-                self.assertEqual(loaded.consumed_energy, Decimal("0"))
+                self.assertEqual(total_kwh(loaded), Decimal("0"))
                 self.assertEqual(len(loaded.samples), count)
                 self.assertEqual(loaded.samples, source.samples)
 
@@ -178,9 +179,6 @@ class RepositoryIntegrationTests(unittest.TestCase):
         self.assertIsNone(self.repository.load_day(date(2026, 10, 9)))
         days = self.repository.load_range(date(2026, 10, 8), date(2026, 10, 10))
         self.assertEqual([d.day for d in days], [date(2026, 10, 8), date(2026, 10, 10)])
-        self.assertEqual(self.repository.list_available_dates(), [d.day for d in days])
-        self.assertEqual(self.repository.list_available_dates(start=date(2026, 10, 9)), [date(2026, 10, 10)])
-        self.assertEqual(self.repository.list_available_dates(end=date(2026, 10, 9)), [date(2026, 10, 8)])
 
     def test_range_failure_resume_and_queries_use_committed_days(self):
         def complete(day):
@@ -196,7 +194,7 @@ class RepositoryIntegrationTests(unittest.TestCase):
         fetcher = UsageIngestionService(self.repository, client_factory=lambda: client, now=lambda: datetime(2026, 10, 11, tzinfo=timezone.utc))
         with self.assertRaises(FillError):
             fetcher.fill(date(2026, 10, 8), date(2026, 10, 10))
-        self.assertEqual(self.repository.list_available_dates(), [date(2026, 10, 8)])
+        self.assertEqual(stored_days(self.repository), [date(2026, 10, 8)])
         client.requests.clear()
         client.fetch = complete
         self.assertEqual([r.inserted for r in fetcher.fill(date(2026, 10, 8), date(2026, 10, 10))],
@@ -206,7 +204,7 @@ class RepositoryIntegrationTests(unittest.TestCase):
         with patch("home_energy.usage.ingestion.FusionSolarClient.from_config", side_effect=AssertionError("No API config needed")):
             loaded = repository.load_day(date(2026, 10, 10))
             self.assertEqual(loaded.plant_id, PLANT_ID)
-            self.assertEqual(loaded.consumed_energy, Decimal("14.060"))
+            self.assertEqual(total_kwh(loaded), Decimal("14.060"))
             self.assertEqual(len(loaded.samples), 288)
             self.assertEqual([day.day for day in repository.load_range(date(2026, 10, 8), date(2026, 10, 10))],
                              [date(2026, 10, 8), date(2026, 10, 9), date(2026, 10, 10)])
@@ -219,4 +217,4 @@ class RepositoryIntegrationTests(unittest.TestCase):
         source.plant_id = "OTHER"
         with self.assertRaisesRegex(ValueError, "belong to our plant"):
             self.repository.save_day(source)
-        self.assertEqual(self.repository.list_available_dates(), [])
+        self.assertEqual(stored_days(self.repository), [])

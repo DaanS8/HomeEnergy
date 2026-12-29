@@ -23,7 +23,7 @@ jobs:
         env:
           HOMEENERGY_TEST_DATABASE: "1"
         run: ls -S tests/test_*.py | xargs -n1 basename | xargs -P 4 -I{} uv run --locked python -m unittest discover -s tests -p {}
-      - run: node tests/test_n8n_profiles.mjs
+      - run: node tests/test_n8n_workflows.mjs
 
   image:
     needs: test

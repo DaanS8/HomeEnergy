@@ -1,6 +1,5 @@
 """Compare monthly household costs with and without estimated EV charging."""
 
-from calendar import monthrange
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -8,17 +7,16 @@ from decimal import Decimal
 from itertools import groupby
 from typing import Mapping
 
-from ..prices.models import DayAheadPriceDay, day_bounds
-from ..usage.constants import PLANT_ID, PLANT_TIMEZONE
+from ..billing.bill import CostReport, billing_dates, calculate_costs, money, vat
+from ..billing.grid import QUARTER, GridProfile, GridQuarter, GridSample, calibrated_grid
+from ..billing.tariff import tariff_on
+from ..days import day_bounds, month_end
+from ..home import PLANT_ID, TIMEZONE, ZONE
+from ..prices.models import DayAheadPriceDay
 from ..usage.consumption import consumption_readings
-from ..usage.ev import MINIMUM_EV_DURATION, REFERENCE_MODEL, SAMPLE_INTERVAL, EVModel, find_regions
-from ..usage.models import EnergyBalanceDay
-from .calculation import (
-    QUARTER, ZONE, CostReport, EnergyVisionTariff, GridQuarter,
-    _billing_dates, calculate_costs, export_rate, import_linked_rate, import_rate, money, tariff_for, vat,
-)
-from .ev_surplus import EVLoad, EVSampleImpact, replay_ev_surplus
-from .grid import GridProfile, GridSample, calibrated_grid
+from ..usage.models import SAMPLE_INTERVAL, EnergyBalanceDay
+from .detection import MINIMUM_EV_DURATION, REFERENCE_MODEL, EVModel, find_regions
+from .surplus import EVLoad, EVSampleImpact, replay_ev_surplus
 
 
 ZERO = Decimal(0)
@@ -121,7 +119,7 @@ class MonthlyEVReport:
     sessions: tuple[EVSession, ...]
     quarters: tuple[EVQuarter, ...]
     consumption: tuple[tuple[datetime, Decimal], ...]
-    tariff: EnergyVisionTariff
+    vat_rate: Decimal
     unresolved_battery_kwh: Decimal
     unresolved_source_kwh: Decimal
     following_month_import_kwh: Decimal
@@ -173,12 +171,12 @@ class MonthlyEVReport:
 
     @property
     def session_amounts_incl_vat(self) -> tuple[Decimal, ...]:
-        return tuple(money(session.variable_cost_eur * (1 + self.tariff.import_vat_rate)) for session in self.sessions)
+        return tuple(money(session.variable_cost_eur * (1 + self.vat_rate)) for session in self.sessions)
 
     @property
     def discount_change_incl_vat(self) -> Decimal:
         change = next(line.change_eur for line in self.charges if line.name == "Welcome discount")
-        return money(change * (1 + self.tariff.import_vat_rate))
+        return money(change * (1 + self.vat_rate))
 
     @property
     def session_rounding_eur(self) -> Decimal:
@@ -190,12 +188,11 @@ class MonthlyEVReport:
         return self.subtotal.change_eur / charging_kwh if charging_kwh else None
 
 
-def month_dates(month: date, tariff: EnergyVisionTariff | None = None) -> list[date]:
+def month_dates(month: date) -> list[date]:
     if month.day != 1:
         raise MonthlyEVRequestError("Pass the first day of the Brussels calendar month.")
-    end = month.replace(day=monthrange(month.year, month.month)[1])
     try:
-        return _billing_dates(month, end, tariff)
+        return billing_dates(month, month_end(month))
     except ValueError as error:
         raise MonthlyEVRequestError(str(error)) from error
 
@@ -214,7 +211,7 @@ def _validated_sources(
             if day not in usage:
                 raise ValueError("Missing snapshot.")
             snapshot = usage[day]
-            if (snapshot.day, snapshot.plant_id, snapshot.timezone) != (day, PLANT_ID, PLANT_TIMEZONE):
+            if (snapshot.day, snapshot.plant_id, snapshot.timezone) != (day, PLANT_ID, TIMEZONE):
                 raise ValueError("Expected a snapshot for this day and the configured Brussels plant.")
             profiles[day] = calibrated_grid(snapshot)
         except ValueError as error:
@@ -233,7 +230,7 @@ def _validated_sources(
             try:
                 if day not in usage or usage[day].day != day:
                     raise ValueError("Missing boundary snapshot.")
-                if (usage[day].plant_id, usage[day].timezone) != (PLANT_ID, PLANT_TIMEZONE):
+                if (usage[day].plant_id, usage[day].timezone) != (PLANT_ID, TIMEZONE):
                     raise ValueError("Expected a boundary snapshot for the configured Brussels plant.")
                 first, end = day_bounds(day)
                 first, end = max(first, window_start), min(end, window_end)
@@ -263,7 +260,7 @@ def _quarter_start(stamp: datetime, start: datetime) -> datetime:
 
 def _session_quarter(
     quarter: datetime, block: int, ev_kwh: Decimal, impacts: list[EVSampleImpact],
-    rates: Mapping[datetime, tuple[Decimal, Decimal, Decimal]], tariff: EnergyVisionTariff, start: datetime,
+    rates: Mapping[datetime, tuple[Decimal, Decimal, Decimal]], start: datetime,
 ) -> SessionQuarter:
     imported = injected = import_cost = linked_cost = battery_import = ZERO
     for impact in impacts:
@@ -272,7 +269,7 @@ def _session_quarter(
         imported += energy
         injected += impact.foregone_injection_kwh
         import_cost += energy * rates[_quarter_start(stamp, start)][1]
-        linked_cost += energy * import_linked_rate(stamp.astimezone(ZONE).date(), tariff)
+        linked_cost += energy * tariff_on(stamp.astimezone(ZONE).date()).import_linked_rate
         if impact.battery:
             battery_import += energy
     return SessionQuarter(quarter, block, ev_kwh, imported, injected, import_cost, linked_cost, battery_import)
@@ -304,12 +301,10 @@ def _battery_lookahead(
 
 def calculate_monthly_ev_cost(
     month: date, usage: Mapping[date, EnergyBalanceDay], prices: Mapping[date, DayAheadPriceDay],
-    *, tariff: EnergyVisionTariff | None = None, model: EVModel = REFERENCE_MODEL,
-    billing_peak_kw: Decimal | None = None,
+    *, model: EVModel = REFERENCE_MODEL, billing_peak_kw: Decimal | None = None,
 ) -> MonthlyEVReport:
     """Price a complete Brussels month and its counterfactual from source snapshots."""
-    dates = month_dates(month, tariff)
-    tariff = tariff or tariff_for(dates[0], dates[-1])
+    dates = month_dates(month)
     if not model.power_kw.is_finite() or model.power_kw <= 0:
         raise ValueError("The EV model needs finite positive power.")
     start, stop = day_bounds(dates[0])[0], day_bounds(dates[-1])[1]
@@ -318,9 +313,9 @@ def calculate_monthly_ev_cost(
     samples = tuple(sample for profile in profiles.values() for sample in profile.samples)
     readings = context | {sample.start_at: sample.use_kw for sample in samples}
     rates = {
-        interval.start_at: (interval.price_eur_per_mwh, import_rate(interval.price_eur_per_mwh, tariff),
-                            export_rate(interval.price_eur_per_mwh, tariff))
-        for day in dates for interval in prices[day].intervals
+        interval.start_at: (interval.price_eur_per_mwh, tariff.import_rate(interval.price_eur_per_mwh),
+                            tariff.export_rate(interval.price_eur_per_mwh))
+        for day in dates for tariff in (tariff_on(day),) for interval in prices[day].intervals
     }
     consumption = tuple(sorted(readings.items()))
     detected = find_regions(consumption)
@@ -354,7 +349,7 @@ def calculate_monthly_ev_cost(
 
     sessions, parts_by_quarter = [], defaultdict(list)
     for block, (begin, end) in enumerate(regions, 1):
-        parts = tuple(_session_quarter(quarter, block, energy, impacts_by_origin[block, quarter], rates, tariff, start)
+        parts = tuple(_session_quarter(quarter, block, energy, impacts_by_origin[block, quarter], rates, start)
                       for quarter, energy in energy_by_block[block].items())
         for part in parts:
             parts_by_quarter[part.start_at].append(part)
@@ -376,9 +371,10 @@ def calculate_monthly_ev_cost(
 
     market = [prices[day] for day in dates]
     household = calculate_costs(dates[0], dates[-1], (q.baseline for q in quarters), market,
-                                meter_source="FusionSolar estimate", billing_peak_kw=billing_peak_kw, tariff=tariff)
+                                meter_source="FusionSolar estimate", billing_peak_kw=billing_peak_kw)
     without_ev = calculate_costs(dates[0], dates[-1], (q.without_ev for q in quarters), market,
-                                 meter_source="FusionSolar estimate without EV", tariff=tariff)
-    return MonthlyEVReport(month, model, household, without_ev, tuple(sessions), tuple(quarters), consumption, tariff,
+                                 meter_source="FusionSolar estimate without EV")
+    return MonthlyEVReport(month, model, household, without_ev, tuple(sessions), tuple(quarters), consumption,
+                           tariff_on(month).vat_rate,
                            sum(replay.unresolved_battery_kwh.values(), ZERO),
                            sum(replay.unresolved_source_kwh.values(), ZERO), following_import, following_injection)

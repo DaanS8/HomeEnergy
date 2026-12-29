@@ -1,26 +1,16 @@
 """Plain objects for Belgian day-ahead prices in EUR/MWh."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
-from ..filling import validate_range
+from ..days import day_bounds
+from ..home import MARKET, TIMEZONE
 
 
-MARKET = "BE"
-TIMEZONE = "Europe/Brussels"
 # SDAC changed delivery resolution on this business date; entsoe-py uses
 # the same boundary to select the native hourly/quarter-hourly series.
 QUARTER_HOURLY_FROM = date(2025, 10, 1)
-
-
-def day_bounds(day: date) -> tuple[datetime, datetime]:
-    validate_range(day)
-    zone = ZoneInfo(TIMEZONE)
-    start = datetime.combine(day, time.min, zone).astimezone(timezone.utc)
-    end = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
-    return start, end
 
 
 def interval_duration(day: date) -> timedelta:

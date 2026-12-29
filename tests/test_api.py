@@ -15,7 +15,7 @@ from home_energy.database.connection import DatabaseConfigurationError
 from home_energy.filling import FillError
 from home_energy.prices.entsoe import (InvalidPriceDataError, PriceAPIError, PriceConfigurationError,
                                       PricesUnavailableError)
-from home_energy.prices.report import DayAheadReportService, ReportRequestError
+from home_energy.reports.day_ahead import DayAheadReportService, ReportRequestError
 from price_helpers import price_day
 from service_helpers import MemoryRepository, assert_png
 

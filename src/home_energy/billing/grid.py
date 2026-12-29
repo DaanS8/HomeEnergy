@@ -1,14 +1,24 @@
-"""FusionSolar grid calibration shared by household and EV billing."""
+"""Grid import and export per quarter: the quantity a bill is made of."""
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from ..prices.models import day_bounds
-from ..usage.ev import SAMPLE_INTERVAL
-from ..usage.models import EnergyBalanceDay
-from .calculation import D, QUARTER, ZONE, GridQuarter, _require_nonnegative
+from ..days import day_bounds
+from ..home import ZONE
+from ..usage.models import SAMPLE_INTERVAL, EnergyBalanceDay
+
+
+D = Decimal
+QUARTER = timedelta(minutes=15)
+
+
+@dataclass(frozen=True)
+class GridQuarter:
+    start_at: datetime
+    import_kwh: Decimal
+    export_kwh: Decimal
 
 
 @dataclass(frozen=True)
@@ -26,6 +36,11 @@ class GridSample:
 class GridProfile:
     samples: tuple[GridSample, ...]
     quarters: tuple[GridQuarter, ...]
+
+
+def require_nonnegative(value: Decimal, label: str) -> None:
+    if not value.is_finite() or value < 0:
+        raise ValueError(f'{label} must be a finite nonnegative value.')
 
 
 def estimated_grid(day: EnergyBalanceDay) -> list[GridQuarter]:
@@ -54,7 +69,7 @@ def calibrated_grid(day: EnergyBalanceDay) -> GridProfile:
         if not aligned or value is None or sample.unit not in (None, 'kW'):
             label = expected.astimezone(ZONE).isoformat()
             raise ValueError(f'Invalid FusionSolar {sample.measurement} at {label}.')
-        _require_nonnegative(value, sample.measurement)
+        require_nonnegative(value, sample.measurement)
         if sample.measurement in power[expected]:
             raise ValueError(f'Duplicate FusionSolar power reading on {day.day}.')
         power[expected][sample.measurement] = value
@@ -64,8 +79,6 @@ def calibrated_grid(day: EnergyBalanceDay) -> GridProfile:
         if missing:
             names = ", ".join(sorted(missing))
             raise ValueError(f'Incomplete FusionSolar power series at {stamp.astimezone(ZONE).isoformat()} ({names}).')
-
-
     # Separate import and injection before calibrating either direction.
     raw_quarters = defaultdict(list)
     for stamp, row in sorted(power.items()):
@@ -83,7 +96,7 @@ def calibrated_grid(day: EnergyBalanceDay) -> GridProfile:
         metric = metrics.get(name)
         if metric is None or metric.value is None or metric.unit not in (None, 'kWh'):
             raise ValueError(f'Missing FusionSolar daily {name} in kWh on {day.day}.')
-        _require_nonnegative(metric.value, name)
+        require_nonnegative(metric.value, name)
         total = sum(modeled.values(), D(0))
         if not total and metric.value:
             raise ValueError(f'No five-minute profile for nonzero {name} on {day.day}.')

@@ -6,18 +6,18 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from home_energy.usage.energy_balance import EnergyBalanceValidationError
-from home_energy.usage.constants import PLANT_ID
-from home_energy.usage.consumption import validate_complete_day
+from home_energy.home import PLANT_ID
+from home_energy.usage.consumption import daily_usage, total_kwh
 from helpers import energy_payload, parsed_energy_day as parsed
 
 
 class ParserTests(unittest.TestCase):
-    def test_consumed_energy_preserves_zero_and_missing_totals(self):
+    def test_daily_total_preserves_zero_and_missing_totals(self):
         payload = energy_payload()
-        self.assertIsNone(parsed(payload).consumed_energy)
+        self.assertIsNone(total_kwh(parsed(payload)))
         for raw, expected in [("14.060", Decimal("14.060")), ("0", Decimal("0")), ("--", None)]:
             payload["data"]["totalUsePower"] = raw
-            self.assertEqual(parsed(payload).consumed_energy, expected)
+            self.assertEqual(total_kwh(parsed(payload)), expected)
 
     def test_values_precision_metadata_metrics_and_empty_series(self):
         day = parsed()
@@ -113,7 +113,7 @@ class ParserTests(unittest.TestCase):
         result = parsed({"data": {"stationDn": PLANT_ID, "xAxis": labels, "usePower": ["1"] * 300,
                                   "totalUsePower": "25"}}, day)
         self.assertEqual([sample.observed_at for sample in result.samples], stamps)
-        validate_complete_day(result)
+        daily_usage(result)
 
     def test_wrong_label_day_is_rejected(self):
         payload = energy_payload()

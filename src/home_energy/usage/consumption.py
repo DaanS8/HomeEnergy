@@ -1,27 +1,19 @@
-"""Validate complete consumption snapshots and the required EV context."""
+"""Read and validate the consumption series and daily total of stored snapshots."""
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
-from .constants import PLANT_ID, PLANT_TIMEZONE
+from ..days import day_bounds
+from ..home import PLANT_ID, TIMEZONE, ZONE
 from .energy_balance import EnergyBalanceValidationError
-from .ev import SAMPLE_INTERVAL
-from .models import EnergyBalanceDay
-
-
-ZONE = ZoneInfo(PLANT_TIMEZONE)
-
-
-def midnight(selected: date) -> datetime:
-    return datetime.combine(selected, time.min, ZONE).astimezone(timezone.utc)
+from .models import SAMPLE_INTERVAL, DailyUsage, EnergyBalanceDay, UsageInterval
 
 
 def consumption_readings(days: list[EnergyBalanceDay], start: datetime, end: datetime) -> dict[datetime, Decimal | None]:
     """Validate consumption only inside the required, fully elapsed window."""
     readings: dict[datetime, Decimal | None] = {}
     for day in days:
-        if day.plant_id != PLANT_ID or day.timezone != PLANT_TIMEZONE or "usePower" not in day.available_series:
+        if day.plant_id != PLANT_ID or day.timezone != TIMEZONE or "usePower" not in day.available_series:
             raise EnergyBalanceValidationError("Expected our plant's total consumption series.")
         for sample in day.samples:
             if sample.measurement != "usePower":
@@ -67,10 +59,19 @@ def total_kwh(day: EnergyBalanceDay) -> Decimal | None:
     return metric.value if metric is not None else None
 
 
-def validate_complete_day(day: EnergyBalanceDay) -> None:
+def complete_readings(days: list[EnergyBalanceDay], start: datetime, end: datetime) -> list[tuple[datetime, Decimal]]:
+    """Require every five-minute reading in the window, in order."""
+    readings = consumption_readings(days, start, end)
+    if len(readings) != (end - start) // SAMPLE_INTERVAL or any(power is None for power in readings.values()):
+        raise EnergyBalanceValidationError("Expected complete consumption readings.")
+    return sorted(readings.items())
+
+
+def daily_usage(day: EnergyBalanceDay) -> DailyUsage:
     """Require every five-minute consumption interval and the provider daily total."""
-    start, end = midnight(day.day), midnight(day.day + timedelta(days=1))
-    readings = consumption_readings([day], start, end)
-    if (total_kwh(day) is None or len(readings) != int((end - start) / SAMPLE_INTERVAL)
-            or any(power is None for power in readings.values())):
-        raise EnergyBalanceValidationError("Expected complete daily consumption readings and total.")
+    readings = complete_readings([day], *day_bounds(day.day))
+    total = total_kwh(day)
+    if total is None:
+        raise EnergyBalanceValidationError("Expected a daily consumption total.")
+    return DailyUsage(day.day, day.fetched_at, total,
+                      tuple(UsageInterval(stamp, stamp + SAMPLE_INTERVAL, power) for stamp, power in readings))

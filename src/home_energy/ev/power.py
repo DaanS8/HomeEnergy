@@ -5,50 +5,38 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from statistics import mean, median, quantiles
 
-from .consumption import consumption_readings, midnight
-from .ev import MINIMUM_CLEAN_STOPS, REFERENCE_MODEL, SAMPLE_INTERVAL, EVModel, find_regions
-from .models import EnergyBalanceDay
+from ..days import midnight
+from ..usage.consumption import consumption_readings
+from ..usage.models import SAMPLE_INTERVAL, EnergyBalanceDay
+from .detection import MINIMUM_CLEAN_STOPS, REFERENCE_MODEL, EVModel, find_regions
 
 
 CALIBRATION_MONTHS = 2
 WINDOW_SAMPLES = 2
-GUARD_SAMPLES = 2
 MAXIMUM_SPREAD_KW = Decimal("0.2")
 
 
-def stop_windows(stop: datetime, *, interval: timedelta = SAMPLE_INTERVAL, samples: int = WINDOW_SAMPLES,
-                 guard: int = GUARD_SAMPLES) -> tuple[list[datetime], list[datetime]]:
-    """Return the readings to compare on both sides, skipping those that may contain part of the stop."""
-    before = guard // 2
-    after = guard - before
-    return ([stop + offset * interval for offset in range(-before - samples, -before)],
-            [stop + offset * interval for offset in range(after, after + samples)])
-
-
-def stop_rejections(before: Sequence, after: Sequence, region_q10, *, censored: bool,
-                    maximum_spread=MAXIMUM_SPREAD_KW) -> list[str]:
-    """Explain why a stop cannot measure EV power; an empty list accepts it. None marks a missing reading."""
-    reasons = ["censored_region"] if censored else []
+def _is_clean(before: Sequence, after: Sequence, load_q10: Decimal) -> bool:
+    """Accept a stop only when both windows are complete and steady around a believable drop."""
     if any(value is None for value in (*before, *after)):
-        return [*reasons, "missing_window_samples"]
-    drop = mean(before) - mean(after)
-    return reasons + [reason for failed, reason in (
-        (max(before) - min(before) > maximum_spread, "unstable_before"),
-        (max(after) - min(after) > maximum_spread, "unstable_after"),
-        (drop <= 0, "nonpositive_drop"),
-        # A household load ending inside a lower plateau must not calibrate the EV.
-        (drop > region_q10, "drop_exceeds_region_q10"),
-    ) if failed]
+        return False
+    steady = all(max(window) - min(window) <= MAXIMUM_SPREAD_KW for window in (before, after))
+    # A household load ending inside a lower plateau must not calibrate the EV.
+    return steady and 0 < mean(before) - mean(after) <= load_q10
 
 
 def clean_stop_drops(readings: dict[datetime, Decimal | None]) -> list[tuple[datetime, Decimal]]:
     """Measure the drop at each clean stop of the regions that count as charging."""
+    def window(first: datetime) -> list[Decimal | None]:
+        return [readings.get(first + offset * SAMPLE_INTERVAL) for offset in range(WINDOW_SAMPLES)]
+
     drops = []
     for start, stop in find_regions(sorted(readings.items())):
-        before, after = ([readings.get(stamp) for stamp in stamps] for stamps in stop_windows(stop))
+        # Skip the reading on each side of the stop: it may contain part of it.
+        before, after = window(stop - (WINDOW_SAMPLES + 1) * SAMPLE_INTERVAL), window(stop + SAMPLE_INTERVAL)
         load = [readings[start + offset * SAMPLE_INTERVAL] for offset in range((stop - start) // SAMPLE_INTERVAL)]
-        censored = readings.get(start - SAMPLE_INTERVAL) is None or readings.get(stop) is None
-        if not stop_rejections(before, after, quantiles(load, n=10, method="inclusive")[0], censored=censored):
+        at_gap = readings.get(start - SAMPLE_INTERVAL) is None or readings.get(stop) is None
+        if not at_gap and _is_clean(before, after, quantiles(load, n=10, method="inclusive")[0]):
             drops.append((stop, mean(before) - mean(after)))
     return drops
 
@@ -64,7 +52,7 @@ def calibrate(month: date, days: list[EnergyBalanceDay]) -> EVModel:
     first, last = calibration_period(month)
     start, end = midnight(first), midnight(last + timedelta(days=1))
     readings = consumption_readings(days, start - timedelta(days=1),
-                                    end + (GUARD_SAMPLES + WINDOW_SAMPLES) * SAMPLE_INTERVAL)
+                                    end + (1 + WINDOW_SAMPLES) * SAMPLE_INTERVAL)
     drops = [drop for stop, drop in clean_stop_drops(readings) if start <= stop < end]
     power = (median(drops).quantize(Decimal("0.001")) if len(drops) >= MINIMUM_CLEAN_STOPS
              else REFERENCE_MODEL.power_kw)

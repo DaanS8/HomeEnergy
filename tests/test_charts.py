@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier
@@ -14,16 +14,14 @@ import matplotlib
 from matplotlib.dates import date2num
 import numpy as np
 
-from home_energy.billing.calculation import estimated_import_price
+from home_energy.billing.tariff import estimated_import_price
 from home_energy.charts import COLORS, LineSeries, build_line_chart, chart_style, render_png, save_png
 from home_energy.prices.analysis import PriceRange, analyse_prices
-from home_energy.prices.chart import create_price_chart
-from home_energy.usage.chart import create_ev_usage_chart
-from home_energy.usage.daily import analyse_daily_usage
+from home_energy.reports.day_charts import create_price_chart, create_usage_chart
 from price_helpers import price_day
 from helpers import parsed_energy_day as parsed
 from service_helpers import assert_png
-from usage_helpers import DAY, NOW, ZONE, complete_source_days
+from usage_helpers import DAY, analyse, complete_source_days
 
 
 class PriceAnalysisTests(unittest.TestCase):
@@ -141,9 +139,8 @@ class ChartTests(unittest.TestCase):
     def test_usage_axis_is_fixed_until_consumption_needs_more_room(self):
         for name, peak, top in (("normal day", 2.4, 5), ("within one kW of the top", 4.5, 5.5), ("heavy day", 7.3, 8.3)):
             with self.subTest(name=name):
-                usage = analyse_daily_usage(
-                    complete_source_days(loads=[("2026-09-02 12:00", "2026-09-02 13:00", peak)]), DAY, now=NOW)
-                figure = create_ev_usage_chart(usage)
+                figure = create_usage_chart(
+                    *analyse(complete_source_days(loads=[("2026-09-02 12:00", "2026-09-02 13:00", peak)]), DAY))
                 self.addCleanup(figure.clear)
                 np.testing.assert_allclose(figure.axes[0].get_ylim(), (0, top))
                 np.testing.assert_allclose(figure.axes[0].get_yticks(), range(int(top) + 1))
@@ -185,26 +182,24 @@ class ChartTests(unittest.TestCase):
         self.assertAlmostEqual(ax.get_xlim()[1] - ax.get_xlim()[0], 25 / 24)
 
     def test_ev_chart_shows_interval_power_without_smoothing_and_labels_dst_hours(self):
-        for selected, clock, loads in (
-            (DAY, NOW, [("2026-09-02 23:30", "2026-09-03 01:30", 2.4)]),
-            (date(2026, 10, 25), datetime(2026, 10, 27, tzinfo=ZONE),
-             [("2026-10-25T01:30:00+02:00", "2026-10-25T02:30:00+01:00", 2.4)]),
+        for selected, loads in (
+            (DAY, [("2026-09-02 23:30", "2026-09-03 01:30", 2.4)]),
+            (date(2026, 10, 25), [("2026-10-25T01:30:00+02:00", "2026-10-25T02:30:00+01:00", 2.4)]),
         ):
             with self.subTest(day=selected):
-                report = analyse_daily_usage(complete_source_days(first=selected - timedelta(days=1), loads=loads),
-                                             selected, now=clock)
-                figure = create_ev_usage_chart(report)
+                usage, ev = analyse(complete_source_days(first=selected - timedelta(days=1), loads=loads), selected)
+                figure = create_usage_chart(usage, ev)
                 self.addCleanup(figure.clear)
                 lines = {line.get_label(): line.get_path().vertices for line in figure.axes[0].lines}
-                for interval in report.consumption:
+                for interval in usage.consumption:
                     for fraction in (0.25, 0.5, 0.75):
                         stamp = date2num(interval.start_at + (interval.end_at - interval.start_at) * fraction)
                         for label, power in (("Total consumption", interval.power_kw),
-                                             ("Estimated EV charging", interval.ev_power_kw)):
+                                             ("Estimated EV charging", ev.power_at(interval.start_at))):
                             path = lines[label]
                             self.assertAlmostEqual(np.interp(stamp, path[:, 0], path[:, 1]), float(power))
                 np.testing.assert_allclose(figure.axes[0].get_xlim(),
-                                           date2num([report.consumption[0].start_at, report.consumption[-1].end_at]))
+                                           date2num([usage.consumption[0].start_at, usage.consumption[-1].end_at]))
                 self.assertEqual(figure.axes[0].get_xticklabels()[-1].get_text(), "24:00")
                 self.assertAlmostEqual(figure.axes[0].get_xticks()[-1], figure.axes[0].get_xlim()[1])
                 if selected.month == 10:
@@ -226,7 +221,7 @@ class ChartTests(unittest.TestCase):
 
     def test_concurrent_price_and_ev_exports_produce_independent_valid_images(self):
         barrier = Barrier(2)
-        usage = analyse_daily_usage(complete_source_days(), DAY, now=NOW)
+        usage = analyse(complete_source_days(), DAY)
 
         def export(create):
             barrier.wait(timeout=5)
@@ -234,7 +229,7 @@ class ChartTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(export, create) for create in (
-                lambda: create_price_chart(price_day()), lambda: create_ev_usage_chart(usage),
+                lambda: create_price_chart(price_day()), lambda: create_usage_chart(*usage),
             )]
             images = [future.result(timeout=15) for future in futures]
         for png in images:

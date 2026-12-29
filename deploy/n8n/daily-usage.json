@@ -1,5 +1,6 @@
 {
-  "name": "Daily EV Usage",
+  "name": "Daily Energy Usage",
+  "renamedFrom": "Daily EV Usage",
   "nodes": [
     {
       "id": "03d63a8e-8755-465f-9c0f-f876469aef87",
@@ -152,7 +153,7 @@
       "typeVersion": 4.2,
       "parameters": {
         "method": "POST",
-        "url": "={{ $json.base_url.replace(/\\/$/, '') + '/api/v1/reports/ev/daily' }}",
+        "url": "={{ $json.base_url.replace(/\\/$/, '') + '/api/v1/reports/usage/daily' }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ { date: $json.date } }}",
@@ -330,7 +331,7 @@
           "value": "1563919880233689248",
           "mode": "id"
         },
-        "content": "=Energieverbruik en EV-laden {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}\nTotaal: {{ Number($json.total_kwh).toFixed(2) }} kWh · Geschat EV-verbruik: {{ Number($json.ev_total_kwh).toFixed(2) }} kWh",
+        "content": "=Energieverbruik{{ $json.ev ? ' en EV-laden' : '' }} {{ DateTime.fromISO($json.date).toFormat('dd-MM-yyyy') }}\nTotaal: {{ Number($json.total_kwh).toFixed(2) }} kWh{{ $json.ev ? ' · Geschat EV-verbruik: ' + Number($json.ev.total_kwh).toFixed(2) + ' kWh' : '' }}",
         "options": {},
         "embeds": {
           "values": []
@@ -373,7 +374,7 @@
           "value": "1532856135546044607",
           "mode": "id"
         },
-        "content": "=Daily EV Usage failed.\n\n{{ $json.error }}",
+        "content": "=Daily Energy Usage failed.\n\n{{ $json.error }}",
         "options": {},
         "operation": "send"
       },

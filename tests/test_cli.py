@@ -85,7 +85,7 @@ class CliTests(unittest.TestCase):
         error = io.StringIO()
         repository = MemoryRepository([price_day(date(2000, 1, 1))])
         with patch("home_energy.cli.DayAheadPriceRepository", return_value=repository), \
-                patch("home_energy.charts.save_png", side_effect=OSError("Cannot write output")), \
+                patch("home_energy.cli.save_png", side_effect=OSError("Cannot write output")), \
                 redirect_stderr(error):
             self.assertEqual(main(["chart", "prices", "2000-01-01", "--output", "outputs/prices.png"]), 1)
         self.assertIn("Cannot write output", error.getvalue())

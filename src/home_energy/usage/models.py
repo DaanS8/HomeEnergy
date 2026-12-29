@@ -1,9 +1,12 @@
 """Database-independent objects for daily energy-balance analysis."""
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+
+
+SAMPLE_INTERVAL = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -11,15 +14,6 @@ class UsageInterval:
     start_at: datetime
     end_at: datetime
     power_kw: Decimal
-    ev_power_kw: Decimal
-
-
-@dataclass(frozen=True)
-class EVBlock:
-    start_at: datetime
-    end_at: datetime
-    power_kw: Decimal
-    energy_kwh: Decimal
 
 
 @dataclass(frozen=True)
@@ -27,9 +21,7 @@ class DailyUsage:
     day: date
     fetched_at: datetime
     total_kwh: Decimal
-    ev_total_kwh: Decimal
     consumption: tuple[UsageInterval, ...]
-    ev_blocks: tuple[EVBlock, ...]
 
 
 @dataclass
@@ -63,11 +55,6 @@ class EnergyBalanceDay:
     samples: list[MeasurementSample]
     metrics: list[DailyMetric] = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
-
-    @property
-    def consumed_energy(self) -> Decimal | None:
-        """API daily consumption total (totalUsePower), in its stored unit."""
-        return next((metric.value for metric in self.metrics if metric.name == "totalUsePower"), None)
 
     def validate(self) -> None:
         """Prevent a partial or inconsistent object from becoming a stored day."""

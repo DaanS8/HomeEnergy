@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from home_energy.filling import FillError
 from home_energy.prices.entsoe import PricesUnavailableError
 from home_energy.prices.ingestion import DayAheadPriceIngestionService
+from home_energy.usage.consumption import total_kwh
 from home_energy.usage.energy_balance import EnergyBalanceValidationError
 from home_energy.usage.fusionsolar import FusionSolarError
 from home_energy.usage.ingestion import UsageIngestionService
@@ -174,5 +175,5 @@ class IngestionTests(unittest.TestCase):
                 )
                 service.fill(selected)
                 stored = repository.load_day(selected)
-                self.assertEqual(stored.consumed_energy, 0)
+                self.assertEqual(total_kwh(stored), 0)
                 self.assertEqual(stored.sample_count, count)

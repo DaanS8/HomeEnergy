@@ -1,6 +1,5 @@
 """Dutch monthly EV cost statements with charts to check each detected session."""
 
-from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from math import ceil
@@ -12,10 +11,12 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 from ..charts import COLORS, render_pdf, steady_axis
-from ..usage.chart import AXIS_MARGIN, AXIS_TOP, TICK_STEP, two_hour_ticks
-from ..usage.ev import DETECTION_THRESHOLD_KW, SAMPLE_INTERVAL, EVModel
-from .calculation import ZONE
-from .monthly_ev import ChargeChange, EVSession, MonthlyEVReport
+from ..days import month_end
+from ..ev.cost import ChargeChange, EVSession, MonthlyEVReport
+from ..ev.detection import DETECTION_THRESHOLD_KW, EVModel
+from ..home import ZONE
+from ..usage.models import SAMPLE_INTERVAL
+from .day_charts import USAGE_AXIS, two_hour_ticks
 
 
 MONTHS = ("januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober",
@@ -49,9 +50,9 @@ def _bill_rows(report: MonthlyEVReport) -> list[ChargeChange]:
     ]
 
 
-def daily_charging(report: MonthlyEVReport) -> dict[date, Decimal]:
+def charging_by_day(report: MonthlyEVReport) -> dict[date, Decimal]:
     days = {report.month.replace(day=day): Decimal(0)
-            for day in range(1, monthrange(report.month.year, report.month.month)[1] + 1)}
+            for day in range(1, month_end(report.month).day + 1)}
     for session in report.sessions:
         for part in session.quarters:
             days[part.start_at.astimezone(ZONE).date()] += part.ev_kwh
@@ -155,7 +156,7 @@ def _overview(report: MonthlyEVReport, title: str, page_count: int) -> Figure:
     _bill_table(page, report)
     _text(page, LEFT, 382, "Laadenergie per dag (kWh)", size=13, weight="bold")
     _text(page, LEFT, 404, _model_text(report.model), size=9.5, color=MUTED)
-    days = daily_charging(report)
+    days = charging_by_day(report)
     axes = _axes(page, 425, 207, tick_margin=25)
     ticks = range(1, len(days) + 1, 2)
     axes.bar([day.day for day in days], [float(value) for value in days.values()], width=.72,
@@ -269,7 +270,7 @@ def _session_chart(page: Figure, report: MonthlyEVReport, session: EVSession, to
     axes.plot(x, total, color=COLORS["primary"], linewidth=1.2)
     axes.plot(x, charging, color=COLORS["accent"], linewidth=1.2)
     peak = max(power for _, power in readings)
-    ylim, yticks = steady_axis([peak], top=AXIS_TOP, margin=AXIS_MARGIN, tick_step=TICK_STEP * (1 if peak <= 5 else 2))
+    ylim, yticks = steady_axis([peak], **USAGE_AXIS | {"tick_step": Decimal(1 if peak <= 5 else 2)})
     ticks, labels = two_hour_ticks([*(stamp for stamp, _ in readings), stop])
     labels = [f"{label}\n{tick.astimezone(ZONE):%d-%m}" if label == "00:00" else label
               for tick, label in zip(ticks, labels)]

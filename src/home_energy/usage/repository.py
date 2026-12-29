@@ -4,11 +4,11 @@ from datetime import date
 
 from psycopg.types.json import Jsonb
 
-from .constants import PLANT_ID
-from .consumption import validate_complete_day
-from ..filling import validate_range
-from .models import DailyMetric, EnergyBalanceDay, MeasurementSample
 from ..database.schema import Repository
+from ..days import validate_range
+from ..home import PLANT_ID
+from .consumption import daily_usage
+from .models import DailyMetric, EnergyBalanceDay, MeasurementSample
 
 
 class EnergyBalanceRepository(Repository):
@@ -35,7 +35,7 @@ class EnergyBalanceRepository(Repository):
         day.validate()
         if day.plant_id != PLANT_ID:
             raise ValueError("A stored day must belong to our plant.")
-        validate_complete_day(day)
+        daily_usage(day)
         with self._connection() as connection:
             row = connection.execute(
                 "INSERT INTO energy_balance_days "
@@ -98,19 +98,3 @@ class EnergyBalanceRepository(Repository):
                 order = {name: index for index, name in enumerate(day.available_series)}
                 day.samples.sort(key=lambda s: (order[s.measurement], s.sample_index))
             return list(days.values())
-
-    def list_available_dates(self, start: date | None = None, end: date | None = None) -> list[date]:
-        if start is not None and end is not None and start > end:
-            raise ValueError("Range start must not be after its end.")
-        clauses, values = ["plant_id = %s"], [PLANT_ID]
-        if start is not None:
-            clauses.append("selected_date >= %s")
-            values.append(start)
-        if end is not None:
-            clauses.append("selected_date <= %s")
-            values.append(end)
-        with self._connection() as connection:
-            return [row[0] for row in connection.execute(
-                "SELECT selected_date FROM energy_balance_days WHERE " + " AND ".join(clauses) +
-                " ORDER BY selected_date", values,
-            ).fetchall()]

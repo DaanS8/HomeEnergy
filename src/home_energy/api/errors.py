@@ -8,13 +8,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from ..billing.monthly_ev import IncompleteMonthError, MonthlyEVRequestError
 from ..database.connection import DatabaseConfigurationError
+from ..ev.cost import IncompleteMonthError, MonthlyEVRequestError
 from ..filling import FillError
 from ..prices.entsoe import (InvalidPriceDataError, PriceAPIError, PriceConfigurationError,
                              PricesUnavailableError)
-from ..prices.report import ReportRequestError
-from ..usage.daily import DailyUsageRequestError
+from ..reports.daily_usage import DailyUsageRequestError
+from ..reports.day_ahead import ReportRequestError
 from ..usage.ingestion import UsageConfigurationError
 from ..usage.energy_balance import EnergyBalanceValidationError
 from ..usage.fusionsolar import FusionSolarError

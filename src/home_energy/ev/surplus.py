@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Iterable, Mapping
 
-from ..usage.ev import SAMPLE_INTERVAL
-from .grid import GridSample
+from ..billing.grid import GridSample
+from ..usage.models import SAMPLE_INTERVAL
 
 
 ZERO = Decimal(0)

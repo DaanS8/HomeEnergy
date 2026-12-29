@@ -1,4 +1,4 @@
-"""Domain-independent line charts, highlighted segments, and PNG saving."""
+"""Domain-independent line charts and PNG or PDF rendering."""
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -54,16 +54,6 @@ class LineSeries:
     alpha: float | None = None
 
 
-@dataclass(frozen=True)
-class HighlightSegment:
-    start_x: object
-    end_x: object
-    start_y: float
-    end_y: float
-    label: str | None = None
-    role: str = "accent"
-
-
 def compact_number(value: float) -> str:
     for scale, suffix in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
         if abs(value) >= scale:
@@ -85,7 +75,6 @@ def steady_axis(values: Iterable[Decimal], *, top: Decimal, margin: Decimal,
 
 def build_line_chart(series: Sequence[LineSeries], *, title: str, subtitle: str = "",
                      ylabel: str = "", xlabel: str = "", figsize=(10, 5),
-                     highlights: Sequence[HighlightSegment] = (),
                      xticks: Sequence | None = None, xticklabels: Sequence[str] | None = None,
                      y_formatter: Callable[[float], str] = compact_number,
                      xlim: tuple | None = None, ylim: tuple | None = None,
@@ -99,7 +88,7 @@ def build_line_chart(series: Sequence[LineSeries], *, title: str, subtitle: str 
         raise ValueError("Provide nonempty line series with equal x/y lengths.")
     if xticklabels is not None and (xticks is None or len(xticks) != len(xticklabels)):
         raise ValueError("Tick positions and labels must have equal lengths.")
-    if any(item.role not in COLORS for item in [*series, *highlights]):
+    if any(item.role not in COLORS for item in series):
         raise ValueError("Unknown chart color role.")
     with chart_style():
         figure = Figure(figsize=figsize)
@@ -112,9 +101,6 @@ def build_line_chart(series: Sequence[LineSeries], *, title: str, subtitle: str 
                     linewidth=line.linewidth if line.linewidth is not None else (1.7 if context else 2.3),
                     alpha=line.alpha if line.alpha is not None else (0.7 if context else 1),
                     zorder=1 if context else 2)
-        for segment in highlights:
-            ax.plot([segment.start_x, segment.end_x], [segment.start_y, segment.end_y],
-                    color=COLORS[segment.role], linewidth=2.8, label=segment.label, zorder=3)
         ax.set_title(title, loc="left", pad=34 if subtitle else 16)
         if subtitle:
             ax.text(0, 1.035, subtitle, transform=ax.transAxes, fontsize=9,

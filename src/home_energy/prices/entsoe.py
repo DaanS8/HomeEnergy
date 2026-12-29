@@ -1,7 +1,7 @@
 """ENTSO-E adapter: fetch native prices and validate a complete local day."""
 
 import os
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -10,8 +10,9 @@ from dotenv import dotenv_values
 from entsoe import EntsoePandasClient
 from entsoe.exceptions import NoMatchingDataError
 
-from ..filling import validate_range
-from .models import MARKET, TIMEZONE, DayAheadPriceDay, PriceInterval, day_bounds, interval_duration
+from ..days import date_range, day_bounds
+from ..home import MARKET, TIMEZONE
+from .models import DayAheadPriceDay, PriceInterval, interval_duration
 
 
 class PriceAPIError(RuntimeError):
@@ -87,7 +88,7 @@ class DayAheadPriceClient:
 
     def get_range(self, first: date, last: date) -> list[DayAheadPriceDay]:
         """Fetch a closed range of local delivery days in one market query."""
-        validate_range(first, last)
+        dates = date_range(first, last)
         start, end = day_bounds(first)[0], day_bounds(last)[1]
         period = first.isoformat() if first == last else f"{first} through {last}"
         try:
@@ -101,8 +102,7 @@ class DayAheadPriceClient:
             # Never expose an upstream exception: requests URLs contain securityToken.
             raise PriceAPIError(f"ENTSO-E request failed for {period} ({type(exc).__name__}).") from None
         days = []
-        for offset in range((last - first).days + 1):
-            day = first + timedelta(days=offset)
+        for day in dates:
             try:
                 days.append(normalize_prices(prices, day))
             except ValueError:

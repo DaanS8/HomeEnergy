@@ -1,4 +1,4 @@
-"""Shareable EV reports: real PNGs, exact blocks, no-charge days and date limits."""
+"""Shareable daily reports: real PNGs, exact blocks, no-charge days and date limits."""
 
 import base64
 import unittest
@@ -9,24 +9,24 @@ from fastapi.testclient import TestClient
 
 from home_energy.api.app import create_app
 from home_energy.usage.ingestion import UsageConfigurationError
-from home_energy.usage.report import EVUsageReportService
+from home_energy.reports.daily_usage import DailyUsageReportService
 from home_energy.usage.ingestion import UsageIngestionService
 from home_energy.usage.fusionsolar import FusionSolarError
 from service_helpers import MemoryRepository, RecordingProvider, assert_png
 from usage_helpers import DAY, NOW, ZONE, complete_energy_payload, complete_source_days as days
 
 
-PATH = "/api/v1/reports/ev/daily"
+PATH = "/api/v1/reports/usage/daily"
 
 
-class EVUsageReportTests(unittest.TestCase):
+class DailyUsageApiTests(unittest.TestCase):
     def setUp(self):
         self.repository = MemoryRepository(days(loads=[("2026-09-02 23:30", "2026-09-03 01:30", 2.4)]))
         self.provider = RecordingProvider(complete_energy_payload)
         ingestion = UsageIngestionService(self.repository, client_factory=lambda: self.provider, now=lambda: NOW)
-        self.report_service = EVUsageReportService(ingestion_service=ingestion)
+        self.report_service = DailyUsageReportService(ingestion_service=ingestion)
         self.service = Mock(wraps=self.report_service)
-        self.client = TestClient(create_app(ev_report_service=self.service, schema_initializer=Mock()))
+        self.client = TestClient(create_app(usage_report_service=self.service, schema_initializer=Mock()))
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
@@ -35,25 +35,24 @@ class EVUsageReportTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["status"], "complete")
-        self.assertEqual(body["image_filename"], f"ev-usage-{DAY}.png")
+        self.assertEqual(body["image_filename"], f"usage-{DAY}.png")
         self.assertEqual(body["image_mime_type"], "image/png")
         self.assertEqual(body["total_kwh"], "42.750")
         self.assertEqual(body["total_kwh_source"], "fusionsolar.totalUsePower")
-        self.assertEqual(body["ev_total_kwh"], "1.0795")
-        self.assertEqual(body["ev_blocks"][0]["end_at"], "2026-09-03T00:00:00+02:00")
-        self.assertEqual(body["ev_model"]["minimum_minutes"], 120)
-        self.assertEqual(body["ev_model"]["power_kw"], "2.159")
-        self.assertEqual(body["ev_model"]["method"], "fixed_reference")
-        self.assertEqual((body["ev_model"]["measured_from"], body["ev_model"]["measured_through"]),
+        self.assertEqual(body["ev"]["total_kwh"], "1.0795")
+        self.assertEqual(body["ev"]["blocks"][0]["end_at"], "2026-09-03T00:00:00+02:00")
+        self.assertEqual(body["ev"]["model"]["minimum_minutes"], 120)
+        self.assertEqual(body["ev"]["model"]["power_kw"], "2.159")
+        self.assertEqual(body["ev"]["model"]["method"], "fixed_reference")
+        self.assertEqual((body["ev"]["model"]["measured_from"], body["ev"]["model"]["measured_through"]),
                          ("2026-07-01", "2026-08-31"))
-        self.assertTrue(body["ev_model"]["version"])
+        self.assertTrue(body["ev"]["model"]["version"])
         self.assertEqual(len(body["consumption"]), 288)
         self.assertEqual(body["consumption"][0], {
             "start_at": "2026-09-02T00:00:00+02:00", "end_at": "2026-09-02T00:05:00+02:00",
-            "power_kw": "0.2", "ev_power_kw": "0",
+            "power_kw": "0.2",
         })
         self.assertEqual(body["consumption"][-1]["power_kw"], "2.4")
-        self.assertEqual(body["consumption"][-1]["ev_power_kw"], "2.159")
         assert_png(self, base64.b64decode(body["image"], validate=True))
         self.assertEqual(self.provider.requests, [])
 
@@ -64,8 +63,8 @@ class EVUsageReportTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(body["date"], str(DAY))
         self.assertEqual(body["status"], "complete")
-        self.assertEqual(body["ev_total_kwh"], "0")
-        self.assertEqual(body["ev_blocks"], [])
+        self.assertEqual(body["ev"]["total_kwh"], "0")
+        self.assertEqual(body["ev"]["blocks"], [])
         assert_png(self, base64.b64decode(body["image"], validate=True))
 
     def test_recent_dates_are_rejected_before_service(self):
@@ -107,29 +106,3 @@ class EVUsageReportTests(unittest.TestCase):
                 self.assertEqual(response.status_code, status)
                 self.assertEqual(response.json()["code"], code)
                 self.assertNotIn("private-secret", response.text + " ".join(logs.output))
-
-    def test_openapi_has_one_complete_ev_report_contract(self):
-        document = self.client.get("/openapi.json").json()
-        self.assertNotIn("/api/v1/usage/daily", document["paths"])
-        endpoint = document["paths"][PATH]["post"]
-        self.assertEqual(endpoint["operationId"], "prepare_daily_ev_report")
-        self.assertEqual(endpoint["responses"]["502"]["content"]["application/json"]["schema"],
-                         {"$ref": "#/components/schemas/ErrorResponse"})
-        schemas = document["components"]["schemas"]
-        self.assertNotIn("DailyUsageResponse", schemas)
-        request = schemas["DailyUsageRequest"]
-        self.assertNotIn("required", request)
-        self.assertFalse(request["additionalProperties"])
-        response = schemas["EVUsageReportResponse"]
-        self.assertEqual(response["properties"]["status"]["const"], "complete")
-        self.assertEqual(response["properties"]["total_kwh"]["type"], "string")
-        self.assertIn("consumption", response["required"])
-        for name in ("power_kw", "ev_power_kw"):
-            self.assertEqual(schemas["ConsumptionIntervalResponse"]["properties"][name]["type"], "string")
-
-    def test_removed_data_only_endpoint_returns_404_without_service_calls(self):
-        response = self.client.post("/api/v1/usage/daily", json={"date": str(DAY)})
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json()["code"], "not_found")
-        self.service.assert_not_called()
-

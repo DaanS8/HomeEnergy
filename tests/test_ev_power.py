@@ -4,9 +4,9 @@ import unittest
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from home_energy.usage.calibration import calibrate, calibration_period
-from home_energy.usage.ev import REFERENCE_POWER_KW
-from home_energy.usage.report import EVUsageReportService
+from home_energy.ev.power import calibrate, calibration_period
+from home_energy.ev.detection import REFERENCE_POWER_KW
+from home_energy.reports.daily_usage import DailyUsageReportService
 from service_helpers import MemoryRepository
 from usage_helpers import ZONE, complete_source_days
 
@@ -42,11 +42,7 @@ class CalibrationTests(unittest.TestCase):
                 self.assertEqual((model.clean_stops, model.power_kw), (stops, power))
 
     def test_daily_report_charges_at_the_months_power(self):
-        service = EVUsageReportService(MemoryRepository(self.days), now=lambda: datetime(2026, 11, 4, tzinfo=ZONE))
+        service = DailyUsageReportService(MemoryRepository(self.days), now=lambda: datetime(2026, 11, 4, tzinfo=ZONE))
         report = service(NOVEMBER)
-        self.assertEqual(report.model.power_kw, Decimal("2.2"))
-        self.assertEqual(report.usage.ev_total_kwh, Decimal("4.4"))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(report.ev.model.power_kw, Decimal("2.2"))
+        self.assertEqual(report.ev.total_kwh, Decimal("4.4"))

@@ -2,22 +2,21 @@
 
 import base64
 from datetime import date
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 
-from ..billing.calculation import ZONE
-from ..billing.monthly_ev import IncompleteMonthError
-from ..billing.monthly_pdf import render_monthly_ev_pdf
-from ..usage.ev import EVModel
-from .schemas import (DayAheadReportRequest, DayAheadReportResponse, ErrorResponse,
-                      HealthResponse, HighPriceRangeResponse, DailyUsageRequest,
-                      ConsumptionIntervalResponse, EVBlockResponse, EVModelResponse, EVUsageReportResponse,
-                      MonthlyEVIncompleteResponse, MonthlyEVPDFReportResponse, MonthlyEVReportRequest, MonthlyEVReportResponse,
-                      MonthlyEVSessionResponse)
+from ..ev.cost import IncompleteMonthError
+from ..ev.detection import DailyCharging, EVModel
+from ..home import ZONE
+from ..reports.ev_cost_pdf import render_monthly_ev_pdf
+from .schemas import (ConsumptionIntervalResponse, DailyEVResponse, DailyUsageReportResponse, DailyUsageRequest,
+                      DayAheadReportRequest, DayAheadReportResponse, ErrorResponse, EVBlockResponse, EVModelResponse,
+                      HealthResponse, HighPriceRangeResponse, MonthlyEVIncompleteResponse, MonthlyEVPDFReportResponse,
+                      MonthlyEVReportRequest, MonthlyEVReportResponse, MonthlyEVSessionResponse)
 
 
 router = APIRouter()
+ev_router = APIRouter()
 
 
 def _ev_model(model: EVModel) -> EVModelResponse:
@@ -25,6 +24,15 @@ def _ev_model(model: EVModel) -> EVModelResponse:
         power_kw=str(model.power_kw), clean_stops=model.clean_stops,
         method="median_clean_stop_drop" if model.calibrated else "fixed_reference",
         measured_from=model.measured_from, measured_through=model.measured_through,
+    )
+
+
+def _daily_ev(ev: DailyCharging) -> DailyEVResponse:
+    return DailyEVResponse(
+        total_kwh=str(ev.total_kwh), model=_ev_model(ev.model),
+        blocks=[EVBlockResponse(start_at=block.start_at.astimezone(ZONE), end_at=block.end_at.astimezone(ZONE),
+                                power_kw=str(block.power_kw), energy_kwh=str(block.energy_kwh))
+                for block in ev.blocks],
     )
 
 
@@ -56,7 +64,6 @@ def _error_docs(statuses):
 def day_ahead_report(payload: DayAheadReportRequest, request: Request):
     report = request.app.state.report_service(payload.date, payload.threshold_eur_per_mwh,
                                              hysteresis=payload.hysteresis_eur_per_mwh)
-    zone = ZoneInfo(report.timezone)
     return DayAheadReportResponse(
         date=report.day, market=report.market, timezone=report.timezone,
         threshold_eur_per_mwh=str(report.threshold), hysteresis_eur_per_mwh=str(report.hysteresis),
@@ -64,46 +71,38 @@ def day_ahead_report(payload: DayAheadReportRequest, request: Request):
         status="warning" if report.high_price_ranges else "success",
         image=base64.b64encode(report.png).decode("ascii"),
         image_filename=f"day-ahead-{report.day}.png", warning=report.warning,
-        high_price_ranges=[HighPriceRangeResponse(start_at=r.start_at.astimezone(zone),
-                                                 end_at=r.end_at.astimezone(zone))
+        high_price_ranges=[HighPriceRangeResponse(start_at=r.start_at.astimezone(ZONE),
+                                                 end_at=r.end_at.astimezone(ZONE))
                            for r in report.high_price_ranges],
     )
 
 
-@router.post("/api/v1/reports/ev/daily", response_model=EVUsageReportResponse,
-             operation_id="prepare_daily_ev_report", tags=["reports"],
-             summary="Prepare a completed daily consumption and EV charging report",
-             description="Return consumption readings, totals, EV blocks, and a base64 PNG of measured total consumption "
-                         "with estimated EV blocks overlaid. Only dates at least two days ago are accepted; "
-                         "omit date for two days ago in Europe/Brussels. Missing complete days are stored once. "
-                         "Days without detected EV charging still produce an image with zero estimated EV energy. "
-                         "Detection requires total power strictly above the detection threshold for at least two hours, "
-                         "with two-hour context before and after the day. No baseload is subtracted. "
+@router.post("/api/v1/reports/usage/daily", response_model=DailyUsageReportResponse,
+             operation_id="prepare_daily_usage_report", tags=["reports"],
+             summary="Prepare a completed daily consumption report",
+             description="Return consumption readings, the daily total and a base64 PNG. Only dates at least two days "
+                         "ago are accepted; omit date for two days ago in Europe/Brussels. Missing complete days are "
+                         "stored once. For a home with EV charging, `ev` holds the estimated blocks, also drawn in the "
+                         "PNG: total power strictly above the detection threshold for at least two hours, with "
+                         "two-hour context before and after the day. Otherwise `ev` is null. "
                          "Decimal powers and energies are strings; all times carry Brussels offsets.",
              responses={status: {"model": ErrorResponse, "description": description} for status, description in (
                  (422, "Invalid date; select a date at least two days ago."),
                  (502, "FusionSolar request or incomplete consumption data."),
                  (503, "Database unavailable."), (500, "Configuration or image processing failure."))})
-def daily_ev_report(payload: DailyUsageRequest, request: Request):
-    completed = request.app.state.ev_report_service(payload.date)
-    report = completed.usage
-    zone = ZoneInfo("Europe/Brussels")
-    return EVUsageReportResponse(
-        date=report.day, fetched_at=report.fetched_at, total_kwh=str(report.total_kwh),
-        ev_total_kwh=str(report.ev_total_kwh), ev_model=_ev_model(completed.model),
-        image=base64.b64encode(completed.png).decode("ascii"),
-        image_filename=f"ev-usage-{report.day}.png",
-        consumption=[ConsumptionIntervalResponse(
-            start_at=s.start_at.astimezone(zone), end_at=s.end_at.astimezone(zone),
-            power_kw=str(s.power_kw), ev_power_kw=str(s.ev_power_kw),
-        ) for s in report.consumption],
-        ev_blocks=[EVBlockResponse(start_at=b.start_at.astimezone(zone), end_at=b.end_at.astimezone(zone),
-                                  power_kw=str(b.power_kw), energy_kwh=str(b.energy_kwh))
-                   for b in report.ev_blocks],
+def daily_usage_report(payload: DailyUsageRequest, request: Request):
+    report = request.app.state.usage_report_service(payload.date)
+    usage = report.usage
+    return DailyUsageReportResponse(
+        date=usage.day, fetched_at=usage.fetched_at, total_kwh=str(usage.total_kwh),
+        consumption=[ConsumptionIntervalResponse(start_at=s.start_at.astimezone(ZONE), end_at=s.end_at.astimezone(ZONE),
+                                                 power_kw=str(s.power_kw)) for s in usage.consumption],
+        ev=_daily_ev(report.ev) if report.ev is not None else None,
+        image=base64.b64encode(report.png).decode("ascii"), image_filename=f"usage-{usage.day}.png",
     )
 
 
-@router.post("/api/v1/reports/ev/monthly", response_model=MonthlyEVPDFReportResponse | MonthlyEVReportResponse,
+@ev_router.post("/api/v1/reports/ev/monthly", response_model=MonthlyEVPDFReportResponse | MonthlyEVReportResponse,
              operation_id="prepare_monthly_ev_report", tags=["reports"],
              summary="Estimate monthly EV charging costs",
              description="Compare estimated household bills with and without EV charging, using the same injection "

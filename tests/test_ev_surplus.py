@@ -2,9 +2,9 @@ import unittest
 from datetime import datetime, timezone
 from decimal import Decimal as D
 
-from home_energy.billing.ev_surplus import EVLoad, replay_ev_surplus
 from home_energy.billing.grid import GridSample
-from home_energy.usage.ev import SAMPLE_INTERVAL
+from home_energy.ev.surplus import EVLoad, replay_ev_surplus
+from home_energy.usage.models import SAMPLE_INTERVAL
 
 
 START = datetime(2026, 10, 1, tzinfo=timezone.utc)

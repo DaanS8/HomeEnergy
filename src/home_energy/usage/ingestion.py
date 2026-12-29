@@ -3,13 +3,14 @@
 from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from typing import Callable
-from zoneinfo import ZoneInfo
 
-from ..filling import FillResult, fill_missing_days, validate_range
-from .constants import PLANT_TIMEZONE
-from .consumption import validate_complete_day
+from ..days import validate_range
+from ..filling import FillResult, fill_missing_days
+from ..home import ZONE
+from .consumption import daily_usage
 from .energy_balance import parse_energy_balance
 from .fusionsolar import FusionSolarClient
+from .models import EnergyBalanceDay
 from .repository import EnergyBalanceRepository
 
 
@@ -19,10 +20,15 @@ class UsageConfigurationError(ValueError):
 
 def validate_usage_range(start, end=None, now=None):
     end = validate_range(start, end)
-    today = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(PLANT_TIMEZONE)).date()
+    today = (now or datetime.now(timezone.utc)).astimezone(ZONE).date()
     if end >= today:
         raise ValueError("Only past dates in the plant timezone can be filled.")
     return end
+
+
+def fetch_day(client: FusionSolarClient, day: date, *, fetched_at: datetime | None = None) -> EnergyBalanceDay:
+    return parse_energy_balance(client.get_energy_balance(day), plant_id=client.plant_id, day=day,
+                                timezone_name=client.timezone, fetched_at=fetched_at, units=client.config.get("units"))
 
 
 class UsageIngestionService:
@@ -45,11 +51,8 @@ class UsageIngestionService:
                         client = stack.enter_context(self.client_factory())
                     except ValueError:
                         raise UsageConfigurationError("Invalid FusionSolar configuration.") from None
-                day = parse_energy_balance(
-                    client.get_energy_balance(selected), plant_id=client.plant_id, day=selected,
-                    timezone_name=client.timezone, fetched_at=self.now(), units=client.config.get("units"),
-                )
-                validate_complete_day(day)
+                day = fetch_day(client, selected, fetched_at=self.now())
+                daily_usage(day)
                 return self.repository.save_day(day)
 
             return fill_missing_days(start, end, has_day=self.repository.has_day,

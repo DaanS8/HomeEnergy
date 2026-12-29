@@ -7,10 +7,11 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
+from ..ev.detection import DETECTION_THRESHOLD_KW, MINIMUM_EV_DURATION, MODEL_VERSION
+from ..home import MARKET, TIMEZONE
 from ..prices.analysis import DEFAULT_HYSTERESIS, DEFAULT_THRESHOLD
 from ..prices.ingestion import validate_price_range
-from ..usage.daily import validate_daily_date
-from ..usage.ev import DETECTION_THRESHOLD_KW, MINIMUM_EV_DURATION, MODEL_VERSION
+from ..reports.daily_usage import validate_daily_date
 
 
 class DayAheadReportRequest(BaseModel):
@@ -58,8 +59,8 @@ class DayAheadReportResponse(BaseModel):
     }]})
 
     date: CalendarDate
-    market: Literal["BE"] = "BE"
-    timezone: Literal["Europe/Brussels"] = "Europe/Brussels"
+    market: str = MARKET
+    timezone: str = TIMEZONE
     threshold_eur_per_mwh: str = Field(description="Exact Decimal threshold in EUR/MWh, encoded as a string.")
     hysteresis_eur_per_mwh: str = Field(description="Exact Decimal expansion margin in EUR/MWh, encoded as a string.")
     fetched_at: AwareDatetime = Field(description="Timestamp of the stored provider snapshot.")
@@ -110,7 +111,6 @@ class ConsumptionIntervalResponse(BaseModel):
     start_at: AwareDatetime
     end_at: AwareDatetime = Field(description="Exclusive end; five-minute interval.")
     power_kw: str = Field(description="Total consumption in kW; exact Decimal string.")
-    ev_power_kw: str = Field(description="Estimated EV kW: 0 off, the month's EV power on.")
 
 
 class EVBlockResponse(BaseModel):
@@ -132,17 +132,21 @@ class EVModelResponse(BaseModel):
     minimum_minutes: int = int(MINIMUM_EV_DURATION.total_seconds() / 60)
 
 
-class EVUsageReportResponse(BaseModel):
+class DailyEVResponse(BaseModel):
+    total_kwh: str = Field(description="Estimated EV energy inside the requested day, in kWh.")
+    model: EVModelResponse
+    blocks: list[EVBlockResponse]
+
+
+class DailyUsageReportResponse(BaseModel):
     date: CalendarDate
-    timezone: Literal["Europe/Brussels"] = "Europe/Brussels"
+    timezone: str = TIMEZONE
     status: Literal["complete"] = "complete"
     fetched_at: AwareDatetime = Field(description="Timestamp of the requested day's FusionSolar snapshot.")
     total_kwh: str = Field(description="FusionSolar total consumption for the completed day, in kWh.")
     total_kwh_source: Literal["fusionsolar.totalUsePower"] = "fusionsolar.totalUsePower"
-    ev_total_kwh: str = Field(description="Estimated EV energy inside the requested day, in kWh.")
-    ev_model: EVModelResponse
     consumption: list[ConsumptionIntervalResponse]
-    ev_blocks: list[EVBlockResponse]
+    ev: DailyEVResponse | None = Field(description="Estimated EV charging, or null for a home without it.")
     image: str = Field(description="PNG encoded as plain base64, without a data-URL prefix.",
                        json_schema_extra={"contentEncoding": "base64", "contentMediaType": "image/png"})
     image_mime_type: Literal["image/png"] = "image/png"
@@ -179,7 +183,7 @@ class MonthlyEVSessionResponse(BaseModel):
 class MonthlyEVReportResponse(BaseModel):
     status: Literal["complete"] = "complete"
     month: str
-    timezone: Literal["Europe/Brussels"] = "Europe/Brussels"
+    timezone: str = TIMEZONE
     ev_model: EVModelResponse
     session_count: int
     charging_kwh: str = Field(description="Estimated energy charged inside this month, rounded to 0.001 kWh.")

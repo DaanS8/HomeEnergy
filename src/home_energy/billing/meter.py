@@ -1,13 +1,13 @@
-"""File adapters for the household cost command."""
+"""Meter readings and month peaks from CSV files."""
 
 import csv
-import json
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .calculation import D, QUARTER, ZONE, CostReport, GridQuarter, _billing_dates, _cost_report, _require_nonnegative
+from ..home import ZONE
+from .grid import D, QUARTER, GridQuarter, require_nonnegative
 
 
 def read_monthly_peaks_csv(path: Path) -> dict[date, Decimal]:
@@ -20,7 +20,7 @@ def read_monthly_peaks_csv(path: Path) -> dict[date, Decimal]:
             try:
                 month = date.fromisoformat(row['month'] + '-01')
                 peak = D(row['peak_kw'])
-                _require_nonnegative(peak, 'Monthly grid import peak')
+                require_nonnegative(peak, 'Monthly grid import peak')
             except (TypeError, ValueError, InvalidOperation):
                 raise ValueError(f'Invalid monthly peak CSV row {reader.line_num}.') from None
             if month in peaks:
@@ -44,11 +44,19 @@ def _fluvius_timestamp(day: str, clock: str) -> datetime:
     return stamp
 
 
-def _read_fluvius_grid(reader: csv.DictReader, start: date | None, end: date | None) -> list[GridQuarter]:
+def read_fluvius_csv(path: Path, start: date | None = None, end: date | None = None) -> list[GridQuarter]:
+    """Read the quarter-hour export (Kwartiertotalen) from Mijn Fluvius."""
+    with path.open(newline='', encoding='utf-8-sig') as stream:
+        delimiter = max((',', ';', '\t'), key=stream.readline().count)
+        stream.seek(0)
+        return _read_quarters(csv.DictReader(stream, delimiter=delimiter), start, end)
+
+
+def _read_quarters(reader: csv.DictReader, start: date | None, end: date | None) -> list[GridQuarter]:
     fields = {name.casefold().replace('(', '').replace(')', '').strip(): name for name in reader.fieldnames or ()}
     required = {'van datum', 'van tijdstip', 'tot datum', 'tot tijdstip', 'register', 'volume', 'eenheid'}
     if not required <= fields.keys():
-        raise ValueError('Expected a Mijn Fluvius quarter-hour CSV or columns start_at,import_kwh,export_kwh.')
+        raise ValueError('Expected a quarter-hour CSV (Kwartiertotalen) from Mijn Fluvius.')
     registers = {'afname dag': 'afname', 'afname nacht': 'afname',
                  'injectie dag': 'injectie', 'injectie nacht': 'injectie'}
     quarters = defaultdict(dict)
@@ -74,7 +82,7 @@ def _read_fluvius_grid(reader: csv.DictReader, start: date | None, end: date | N
             if values.get('validatiestatus', '').casefold() == 'onvolledig':
                 raise ValueError('Consumption reading is incomplete.')
             kwh = D(values['volume'].replace(',', '.'))
-            _require_nonnegative(kwh, 'Grid energy kWh')
+            require_nonnegative(kwh, 'Grid energy kWh')
             quarters[stamp][register] = kwh
             connection = values.get('ean-code') or values.get('ean')
             if connection:
@@ -93,62 +101,3 @@ def _read_fluvius_grid(reader: csv.DictReader, start: date | None, end: date | N
             raise ValueError(f'Missing import or injection reading at {stamp.astimezone(ZONE).isoformat()}.')
         grid.append(GridQuarter(stamp, by_direction['afname'], by_direction['injectie']))
     return grid
-
-
-def read_grid_csv(path: Path, start: date | None = None, end: date | None = None) -> list[GridQuarter]:
-    fields = ('start_at', 'import_kwh', 'export_kwh')
-    quarters = []
-    with path.open(newline='', encoding='utf-8-sig') as stream:
-        header = stream.readline()
-        stream.seek(0)
-        delimiter = max((',', ';', '\t'), key=header.count)
-        reader = csv.DictReader(stream, delimiter=delimiter)
-        if reader.fieldnames != list(fields):
-            return _read_fluvius_grid(reader, start, end)
-        for row in reader:
-            try:
-                stamp, imported, exported = (row[field] for field in fields)
-                quarters.append(GridQuarter(datetime.fromisoformat(stamp.replace('Z', '+00:00')), D(imported), D(exported)))
-            except (AttributeError, TypeError, ValueError, InvalidOperation):
-                raise ValueError(f'Invalid grid CSV row {reader.line_num}.') from None
-    return quarters
-
-
-def costs_from_energyvision_daily(start: date, end: date, path: Path, *,
-                                  billing_peak_kw: Decimal | None = None) -> CostReport:
-    """Calculate usage-linked charges from the portal's daily meter totals."""
-    dates = _billing_dates(start, end)
-    payload = json.loads(path.read_text(encoding='utf-8-sig'), parse_float=D)
-    try:
-        period = payload['meta']['resolvedPeriod']
-        first, last = (date.fromisoformat(period[key]) for key in ('startDate', 'endDate'))
-        stats = payload['stats']
-        if payload.get('hasDailyData') is not True or not isinstance(stats, list):
-            raise ValueError
-    except (KeyError, TypeError, ValueError):
-        raise ValueError('Expected an EnergyVision response with daily stats and meta.resolvedPeriod.') from None
-    if start < first or end > last:
-        raise ValueError(f'EnergyVision meter readings cover {first} through {last}.')
-
-    daily_import = {}
-    export_kwh = D(0)
-    for row in stats:
-        try:
-            day = date(row['year'], row['month'], row['day'])
-            if not start <= day <= end:
-                continue
-            imported, exported = (D(row[key]) for key in ('gridConsumption', 'solarInjection'))
-        except (KeyError, TypeError, ValueError, InvalidOperation):
-            raise ValueError('Invalid EnergyVision daily meter reading.') from None
-        if day in daily_import:
-            raise ValueError(f'Duplicate EnergyVision meter reading for {day}.')
-        _require_nonnegative(imported, 'Daily grid import kWh')
-        _require_nonnegative(exported, 'Daily grid export kWh')
-        daily_import[day] = imported
-        export_kwh += exported
-    for day in dates:
-        if day not in daily_import:
-            raise ValueError(f'Missing EnergyVision daily meter reading for {day}.')
-    return _cost_report(start, end, 'EnergyVision daily meter totals', daily_import, export_kwh, billing_peak_kw, [])
-
-

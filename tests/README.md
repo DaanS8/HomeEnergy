@@ -1,7 +1,7 @@
 # Tests
 
 Run the offline Python suite with `uv run --locked python -m unittest discover -s tests`
-and workflow checks with `node tests/test_n8n_profiles.mjs`.
+and workflow checks with `node tests/test_n8n_workflows.mjs`.
 
 Set `HOMEENERGY_TEST_DATABASE=1` with PostgreSQL running to include repository
 integration tests. Each test creates and drops its own disposable schema.

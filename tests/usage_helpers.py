@@ -1,15 +1,15 @@
-"""Synthetic five-minute consumption snapshots without investigation imports."""
+"""Synthetic five-minute consumption snapshots and their analysis."""
 
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
-from home_energy.usage.constants import PLANT_ID
+from home_energy.ev.detection import daily_charging
+from home_energy.home import PLANT_ID, ZONE
+from home_energy.usage.consumption import daily_usage
 from home_energy.usage.energy_balance import parse_energy_balance
 from home_energy.usage.models import DailyMetric
 
 
-ZONE = ZoneInfo("Europe/Brussels")
 DAY = date(2026, 9, 2)
 NOW = datetime(2026, 9, 4, 12, tzinfo=ZONE)
 
@@ -60,3 +60,8 @@ def complete_source_days(**kwargs):
     for day in result:
         day.metrics.append(DailyMetric("totalUsePower", Decimal("42.750"), "42.750", "kWh"))
     return result
+
+
+def analyse(days, selected):
+    """Consumption and EV charging of one day, as the daily report computes them."""
+    return daily_usage(next(day for day in days if day.day == selected)), daily_charging(days, selected)
