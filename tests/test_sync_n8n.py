@@ -38,6 +38,15 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(n8n.saved), len(TEMPLATES))
         self.assertEqual(n8n.active, set(n8n.saved) - {"old"})
 
+    def test_renamed_workflow_is_updated_in_place(self):
+        template = {**copy.deepcopy(TEMPLATES[0]), "name": "New name", "renamedFrom": "Old name"}
+        n8n = FakeN8n([{"id": "old", "name": "Old name"}])
+        sync(n8n, [template])
+        self.assertEqual({key: body["name"] for key, body in n8n.saved.items()}, {"old": "New name"})
+        both = FakeN8n([{"id": "old", "name": "Old name"}, {"id": "new", "name": "New name"}])
+        with self.assertRaisesRegex(RuntimeError, "keep one"):
+            sync(both, [template])
+
     def test_channel_override_redirects_every_message_without_pings_or_schedules(self):
         n8n = FakeN8n([])
         sync(n8n, copy.deepcopy(TEMPLATES), "http://app:8000", "123")

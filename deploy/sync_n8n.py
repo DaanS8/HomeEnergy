@@ -34,7 +34,10 @@ def prepare(workflow, credentials, base_url=None, channel=None):
 
 
 def sync(request, templates, base_url=None, channel=None):
-    """Upsert by name. Existing workflows keep their on/off state; new ones start unless a test channel is set."""
+    """Upsert by name, or by a template's renamedFrom until n8n has the new name.
+
+    Existing workflows keep their on/off state; new ones start unless a test channel is set.
+    """
     def listing(path):
         items, cursor = [], None
         while True:
@@ -51,9 +54,9 @@ def sync(request, templates, base_url=None, channel=None):
             existing.setdefault(item["name"], []).append(item["id"])
     plan = []
     for template in templates:
-        ids = existing.get(template["name"], [])
+        ids = existing.get(template["name"], []) + existing.get(template.get("renamedFrom"), [])
         if len(ids) > 1:
-            raise RuntimeError(f"n8n has {len(ids)} workflows named '{template['name']}'; keep one.")
+            raise RuntimeError(f"n8n has {len(ids)} workflows for '{template['name']}'; keep one.")
         plan.append((ids[0] if ids else None, prepare(template, credentials, base_url, channel)))
     for workflow_id, body in plan:
         if workflow_id:

@@ -1,5 +1,6 @@
 {
-  "name": "Monthly EV Charging Cost - Admin",
+  "name": "Monthly EV Charging Cost",
+  "renamedFrom": "Monthly EV Charging Cost - Admin",
   "nodes": [
     {
       "id": "f22c79b8-56e7-4ec6-8a5b-8bf18477891d",
@@ -235,7 +236,7 @@
         },
         "channelId": {
           "__rl": true,
-          "value": "1532856135546044607",
+          "value": "1587558040419303608",
           "mode": "id"
         },
         "content": "={{ $json.content }}",
@@ -256,7 +257,7 @@
         0
       ],
       "id": "ff30d453-aa03-431a-aaf5-4f38cceb1331",
-      "name": "Send report to admin",
+      "name": "Send monthly report",
       "webhookId": "b7709578-bcf8-4762-baf6-5ccecc6fb151",
       "credentials": {
         "discordBotApi": {
@@ -327,7 +328,7 @@
           "value": "1532856135546044607",
           "mode": "id"
         },
-        "content": "=Monthly EV Charging Cost - Admin failed.\n\n{{ $json.error }}",
+        "content": "=Monthly EV Charging Cost failed.\n\n{{ $json.error }}",
         "options": {},
         "operation": "send"
       },
@@ -472,7 +473,7 @@
       "main": [
         [
           {
-            "node": "Send report to admin",
+            "node": "Send monthly report",
             "type": "main",
             "index": 0
           }

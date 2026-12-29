@@ -341,16 +341,17 @@ for (const [file, offset, endpoint, status] of [
     '-# Zelfde injectievergoeding · excl. capaciteitstarief en nettariefplafond',
   ]);
   assert.deepEqual(next('Decode PDF'), ['Render Discord report']);
-  assert.deepEqual(next('Render Discord report'), ['Send report to admin']);
-  assert.deepEqual(nodes['Send report to admin'].parameters.files.values,
+  assert.deepEqual(next('Render Discord report'), ['Send monthly report']);
+  assert.deepEqual(nodes['Send monthly report'].parameters.files.values,
     [{ inputFieldName: decode.parameters.binaryPropertyName }]);
   assert.equal(nodes['Send admin alert'].parameters.files, undefined);
   const discord = monthly.nodes.filter(node => node.type === 'n8n-nodes-base.discord');
   assert.equal(discord.length, 2);
   for (const node of discord) {
     assert.equal(node.parameters.operation, 'send');
-    assert.equal(node.parameters.channelId.value, '1532856135546044607');
+    assert.equal(node.parameters.channelId.value,
+      node.name === 'Send admin alert' ? '1532856135546044607' : '1587558040419303608');
   }
-  assert.equal(expression(nodes['Send report to admin'].parameters.content, rendered), rendered.content);
+  assert.equal(expression(nodes['Send monthly report'].parameters.content, rendered), rendered.content);
   console.log('PASS n8n-ev-report.json: Brussels month selection, bounded retries, source dates, one Dutch summary and one PDF');
 }

@@ -148,7 +148,7 @@ Push to `main`; the rest is automatic:
 
 1. [GitHub Actions](.github/workflows/deploy.yml) runs the tests, builds and smoke-tests the image, and publishes it to `ghcr.io/daans8/home-energy`. Documentation-only pushes are skipped.
 2. It then points the `deploy` branch at that image. Portainer polls the branch and redeploys the stack.
-3. Once the app is healthy, `n8n-sync` overwrites the n8n workflows from [deploy/n8n](deploy/n8n), matched by name. New workflows are activated; existing ones stay on or off.
+3. Once the app is healthy, `n8n-sync` overwrites the n8n workflows from [deploy/n8n](deploy/n8n), matched by name. To rename one, set `renamedFrom` to its old name in the template. New workflows are activated; existing ones stay on or off.
 
 The repository is the source of truth: edits made in n8n are lost at the next deployment. Workflows removed from the repository must be deleted in n8n by hand.
 
@@ -164,7 +164,7 @@ The repository is the source of truth: edits made in n8n are lost at the next de
 | --- | --- | --- |
 | Day-ahead prices | 19:00, for tomorrow | `daily-energy-digest`; high prices also go to `home-alerts` |
 | Electricity and EV usage | 08:00, for two days ago | channel `1563919880233689248` |
-| Monthly EV cost | 2nd of the month at 08:00, for last month | `admin`, with a PDF |
+| Monthly EV cost | 2nd of the month at 08:00, for last month | channel `1587558040419303608`, with a PDF |
 
 Failures go to `admin` after up to six attempts, ten minutes apart. `admin` is also the test channel.
 
