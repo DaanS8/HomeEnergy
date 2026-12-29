@@ -31,12 +31,11 @@ class EnergyVisionTariff:
     import_markup_eur_per_mwh: Decimal = D('15')
     injection_deduction_eur_per_mwh: Decimal = D('15')
     gsc_eur_per_kwh: Decimal = D('0.0107400')
-    wkk_eur_per_kwh: Decimal = D('0.0039243')
+    wkk_eur_per_kwh: Decimal = D('0.00392')
     annual_subscription_eur: Decimal = D('47.17')
     annual_discount_eur: Decimal = D('169.81')
     distribution_eur_per_kwh: Decimal = D('0.0553885')
     annual_data_management_eur: Decimal = D('17.85')
-    capacity_eur_per_kw_month: Decimal = D('4.6769053')
     capacity_eur_per_kw_day: Decimal = D('0.15376')
     grid_cap_eur_per_kwh: Decimal = D('0.3276168')
     july_excise_eur_per_kwh: Decimal = D('0.04748')
@@ -51,7 +50,7 @@ HOUSEHOLD_TARIFF = EnergyVisionTariff()
 HOUSEHOLD_TARIFF_2027 = replace(
     HOUSEHOLD_TARIFF, start=date(2027, 1, 1), end=date(2027, 12, 31),
     distribution_eur_per_kwh=D('0.0585259'), annual_data_management_eur=D('18.48'),
-    capacity_eur_per_kw_month=D('4.9049601'), capacity_eur_per_kw_day=D('0.16126'),
+    capacity_eur_per_kw_day=D('0.16126'),
     grid_cap_eur_per_kwh=D('0.3395000'), winter_excise_eur_per_kwh=D('0.03920'),
 )
 TARIFFS = (HOUSEHOLD_TARIFF, HOUSEHOLD_TARIFF_2027)
@@ -141,14 +140,14 @@ def supplier_charges(import_kwh: Decimal, days: int, import_charge: Decimal | No
 
 
 def grid_charges(import_kwh: Decimal, days: int, billing_peak_kw: Decimal | None,
-                 *, full_month: bool, tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> list[CostLine]:
+                 *, tariff: EnergyVisionTariff = HOUSEHOLD_TARIFF) -> list[CostLine]:
     distribution = import_kwh * tariff.distribution_eur_per_kwh
     rate = tariff.import_vat_rate
     lines = [CostLine('Distribution', money(distribution), rate),
              CostLine('Data management', money(tariff.annual_data_management_eur * days / 365), rate)]
     if billing_peak_kw is not None:
         _require_nonnegative(billing_peak_kw, 'Billing peak')
-        capacity_rate = tariff.capacity_eur_per_kw_month if full_month else tariff.capacity_eur_per_kw_day * days
+        capacity_rate = tariff.capacity_eur_per_kw_day * days
         minimum = MINIMUM_MONTH_PEAK_KW * capacity_rate
         capacity = max(MINIMUM_MONTH_PEAK_KW, billing_peak_kw) * capacity_rate
         capped = max(minimum, min(distribution + capacity, import_kwh * tariff.grid_cap_eur_per_kwh))
@@ -274,10 +273,9 @@ def _cost_report(start: date, end: date, source: str, daily_import: dict[date, D
     tariff = tariff or tariff_for(start, end)
     import_kwh = sum(daily_import.values(), D(0))
     days = len(daily_import)
-    full_month = start.day == 1 and start.replace(day=monthrange(start.year, start.month)[1]) == end
     discount_days = sum(day <= WELCOME_DISCOUNT_END for day in daily_import)
     lines.extend(supplier_charges(import_kwh, days, import_charge, discount_days=discount_days, tariff=tariff))
-    lines.extend(grid_charges(import_kwh, days, billing_peak_kw, full_month=full_month, tariff=tariff))
+    lines.extend(grid_charges(import_kwh, days, billing_peak_kw, tariff=tariff))
     lines.extend(tax_charges(daily_import, tariff=tariff))
     return CostReport(start, end, source, import_kwh, export_kwh, highest_quarter_kw, billing_peak_kw, tuple(lines))
 

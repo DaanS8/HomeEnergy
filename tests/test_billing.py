@@ -38,28 +38,37 @@ class BillingTests(unittest.TestCase):
         series.iloc[8] = '100'
         series.iloc[12] = '200'
         prices = normalize_prices(series, day)
-        local = series.index.tz_convert(PLANT_TIMEZONE)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'kwartiertotalen.csv'
-            with path.open('w', newline='', encoding='utf-8-sig') as stream:
-                writer = csv.writer(stream, delimiter=';')
-                writer.writerow(['Van (datum)', 'Van (tijdstip)', 'Tot (datum)', 'Tot (tijdstip)',
-                                 'EAN', 'Register', 'Volume', 'Eenheid', 'Validatiestatus'])
-                for index, stamp in enumerate(local):
-                    finish = stamp + timedelta(minutes=15)
-                    interval = [stamp.strftime('%d/%m/%Y'), stamp.strftime('%H:%M:%S'),
-                                finish.strftime('%d/%m/%Y'), finish.strftime('%H:%M:%S')]
-                    writer.writerow([*interval, 'fixture', 'Afname Nacht', '1,000' if index == 8 else '0',
-                                     'kWh', 'Gevalideerd'])
-                    writer.writerow([*interval, 'fixture', 'Injectie Nacht', '0,750' if index == 12 else '0',
-                                     'kWh', 'Gevalideerd'])
-            grid = read_grid_csv(path, day, day)
-        self.assertEqual(len(grid), 100)
-        self.assertEqual(grid[8].start_at, prices.intervals[8].start_at)
-        self.assertEqual(grid[12].start_at, prices.intervals[12].start_at)
-        report = calculate_costs(day, day, grid, [prices], meter_source='Meter CSV')
-        self.assertEqual((report.import_kwh, report.export_kwh), (D(1), D('0.75')))
-        self.assertEqual([line.amount_eur for line in report.lines[:2]], [D('0.12'), D('-0.14')])
+        local = list(enumerate(series.index.tz_convert(PLANT_TIMEZONE)))
+        # Mijn Fluvius lists both occurrences of a repeated quarter next to each other.
+        interleaved = sorted(local, key=lambda item: item[1].replace(tzinfo=None))
+
+        def read(order, date_format, connection, second_connection='fixture'):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'kwartiertotalen.csv'
+                with path.open('w', newline='', encoding='utf-8-sig') as stream:
+                    writer = csv.writer(stream, delimiter=';')
+                    writer.writerow(['Van (datum)', 'Van (tijdstip)', 'Tot (datum)', 'Tot (tijdstip)',
+                                     connection, 'Register', 'Volume', 'Eenheid', 'Validatiestatus'])
+                    for index, stamp in order:
+                        finish = stamp + timedelta(minutes=15)
+                        interval = [stamp.strftime(date_format), stamp.strftime('%H:%M:%S'),
+                                    finish.strftime(date_format), finish.strftime('%H:%M:%S')]
+                        writer.writerow([*interval, 'fixture', 'Afname Nacht', '1,000' if index == 8 else '0',
+                                         'kWh', 'Uitgelezen'])
+                        writer.writerow([*interval, second_connection, 'Injectie Nacht',
+                                         '0,750' if index == 12 else '0', 'kWh', 'Uitgelezen'])
+                return read_grid_csv(path, day, day)
+
+        for layout, order, date_format, connection in [('export', interleaved, '%d-%m-%Y', 'EAN-code'),
+                                                       ('elapsed', local, '%d/%m/%Y', 'EAN')]:
+            with self.subTest(layout=layout):
+                grid = read(order, date_format, connection)
+                self.assertEqual([q.start_at for q in grid], [p.start_at for p in prices.intervals])
+                report = calculate_costs(day, day, grid, [prices], meter_source='Meter CSV')
+                self.assertEqual((report.import_kwh, report.export_kwh), (D(1), D('0.75')))
+                self.assertEqual([line.amount_eur for line in report.lines[:2]], [D('0.12'), D('-0.14')])
+                with self.assertRaisesRegex(ValueError, 'single electricity connection'):
+                    read(order, date_format, connection, 'other')
 
     def test_welcome_discount_stops_after_the_first_contract_year(self):
         def discount(first, last):
@@ -137,7 +146,7 @@ class BillingTests(unittest.TestCase):
         lines = [CostLine('Dynamic import', money(energy)),
                  CostLine('Dynamic injection', -money(D('300') * D('0.075')), D(0))]
         lines += supplier_charges(imported, 62, energy)
-        lines += grid_charges(imported, 62, D('5'), full_month=False)
+        lines += grid_charges(imported, 62, D('5'))
         lines += tax_charges({date(2026, 7, 31): D('4'), date(2026, 9, 30): D('496')})
         self.assertEqual([line.amount_eur for line in lines], list(map(D, [
             '85.00', '-22.50', '5.37', '1.96', '8.01', '-28.84', '27.69', '3.03', '47.67', '23.01', '0.01',

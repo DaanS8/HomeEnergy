@@ -124,11 +124,11 @@ class ChartTests(unittest.TestCase):
         np.testing.assert_allclose(ax.get_xlim(), date2num([day.intervals[0].start_at, day.intervals[-1].end_at]))
 
     def test_price_axis_is_fixed_until_a_price_needs_more_room(self):
-        # October 2026: EUR/kWh = 0.001113 x EUR/MWh + 0.1389159, so 250 gives 0.417 and -200 gives -0.084.
+        # October 2026: EUR/kWh = 0.001113 x EUR/MWh + 0.1389114, so 250 gives 0.417 and -200 gives -0.084.
         for name, price, limits, ticks in (
             ("normal day", "100", (0, 0.4), [0, 0.1, 0.2, 0.3, 0.4]),
-            ("expensive day", "250", (0, 0.4671659), [0, 0.1, 0.2, 0.3, 0.4]),
-            ("negative household price", "-200", (-0.1336841, 0.4), [-0.1, 0, 0.1, 0.2, 0.3, 0.4]),
+            ("expensive day", "250", (0, 0.4671614), [0, 0.1, 0.2, 0.3, 0.4]),
+            ("negative household price", "-200", (-0.1336886, 0.4), [-0.1, 0, 0.1, 0.2, 0.3, 0.4]),
         ):
             with self.subTest(name=name):
                 day = price_day(value="50")

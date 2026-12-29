@@ -17,8 +17,8 @@ EV power for month M = median(clean-stop drops in the two calendar months before
 | --- | ---: | ---: |
 | September 2026 | 2.159 kW | reference, no earlier data |
 | October 2026 | 2.178 kW | 11 |
-| November 2026 | 2.177 kW | 24 |
-| December 2026 | 2.136 kW | 27 |
+| November 2026 | 2.159 kW | 26 |
+| December 2026 | 2.134 kW | 29 |
 
 [`usage/calibration.py`](../src/home_energy/usage/calibration.py) measures the power and shares its stop rules with the investigation.
 

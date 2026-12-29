@@ -108,7 +108,7 @@ class MonthlyEVTests(unittest.TestCase):
         scoped = {line.name: line.change_eur for line in report.charges}
         self.assertEqual((scoped["Distribution"], scoped["Special excise"]), (D("0.25"), D("0.17")))
         household = {line.name: line.amount_eur for line in report.household.lines}
-        self.assertEqual((household["Data management"], household["Capacity"]), (D("1.57"), D("29.43")))
+        self.assertEqual((household["Data management"], household["Capacity"]), (D("1.57"), D("29.99")))
         self.assertNotIn("Energy contribution", household)
 
     def test_mixed_grid_flow_splits_directions_before_quarter_and_preserves_negative_rates(self):

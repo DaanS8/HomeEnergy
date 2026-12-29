@@ -35,8 +35,9 @@ def _brussels_instants(wall_time: datetime) -> list[datetime]:
 
 
 def _fluvius_timestamp(day: str, clock: str) -> datetime:
-    if '/' in day:
-        day = datetime.strptime(day, '%d/%m/%Y').date().isoformat()
+    day = day.replace('/', '-')
+    if day[2:3] == '-':
+        day = datetime.strptime(day, '%d-%m-%Y').date().isoformat()
     stamp = datetime.fromisoformat(f'{day}T{clock.zfill(8)}')
     if stamp.tzinfo is not None:
         raise ValueError('Expected Brussels local time.')
@@ -51,7 +52,6 @@ def _read_fluvius_grid(reader: csv.DictReader, start: date | None, end: date | N
     registers = {'afname dag': 'afname', 'afname nacht': 'afname',
                  'injectie dag': 'injectie', 'injectie nacht': 'injectie'}
     quarters = defaultdict(dict)
-    last_start = {}
     connections = set()
     for row in reader:
         values = {name: (row[column] or '').strip() for name, column in fields.items()}
@@ -65,22 +65,20 @@ def _read_fluvius_grid(reader: csv.DictReader, start: date | None, end: date | N
                 raise ValueError('Expected an electricity import or injection register in kWh.')
             candidates = [stamp for stamp in _brussels_instants(begin)
                           if stamp + QUARTER in _brussels_instants(finish)]
-            if len(candidates) > 1 and register in last_start:
-                # On the repeated hour, the export orders each register by elapsed time.
-                candidates = [stamp for stamp in candidates if stamp > last_start[register]]
             if not candidates:
                 raise ValueError('Expected a 15-minute interval in Brussels time.')
-            stamp = candidates[0]
-            if register in quarters[stamp]:
+            # The repeated hour lists both occurrences, either interleaved or one after the other.
+            stamp = next((stamp for stamp in candidates if register not in quarters[stamp]), None)
+            if stamp is None:
                 raise ValueError('Duplicate register for the same quarter.')
             if values.get('validatiestatus', '').casefold() == 'onvolledig':
                 raise ValueError('Consumption reading is incomplete.')
             kwh = D(values['volume'].replace(',', '.'))
             _require_nonnegative(kwh, 'Grid energy kWh')
             quarters[stamp][register] = kwh
-            last_start[register] = stamp
-            if values.get('ean'):
-                connections.add(values['ean'])
+            connection = values.get('ean-code') or values.get('ean')
+            if connection:
+                connections.add(connection)
         except (InvalidOperation, TypeError, ValueError) as exc:
             message = str(exc) if isinstance(exc, ValueError) else 'Invalid kWh volume.'
             raise ValueError(f'Mijn Fluvius CSV row {reader.line_num}. {message}') from None

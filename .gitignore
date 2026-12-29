@@ -19,4 +19,5 @@ docs/ev-surplus.md
 docs/monthly-costs.md
 docs/data/ev-laden-*.pdf
 docs/data/fusionsolar-monthly-peaks-*.csv
+docs/data/billing-peaks-*.csv
 tests/test_invoice_local.py
