@@ -31,12 +31,12 @@ class FakeN8n:
 
 
 class SyncTests(unittest.TestCase):
-    def test_updates_existing_creates_missing_and_activates(self):
+    def test_updates_existing_and_activates_only_new_workflows(self):
         n8n = FakeN8n([{"id": "old", "name": TEMPLATES[0]["name"]}])
         sync(n8n, copy.deepcopy(TEMPLATES))
         self.assertEqual(n8n.saved["old"]["name"], TEMPLATES[0]["name"])
         self.assertEqual(len(n8n.saved), len(TEMPLATES))
-        self.assertEqual(n8n.active, set(n8n.saved))
+        self.assertEqual(n8n.active, set(n8n.saved) - {"old"})
 
     def test_channel_override_redirects_every_message_without_pings_or_schedules(self):
         n8n = FakeN8n([])

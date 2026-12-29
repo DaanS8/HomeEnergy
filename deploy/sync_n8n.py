@@ -34,7 +34,7 @@ def prepare(workflow, credentials, base_url=None, channel=None):
 
 
 def sync(request, templates, base_url=None, channel=None):
-    """Upsert by name. Workflows are activated unless a test channel is set."""
+    """Upsert by name. Existing workflows keep their on/off state; new ones start unless a test channel is set."""
     def listing(path):
         items, cursor = [], None
         while True:
@@ -60,8 +60,8 @@ def sync(request, templates, base_url=None, channel=None):
             request("PUT", f"/workflows/{workflow_id}", json=body)
         else:
             workflow_id = request("POST", "/workflows", json=body)["id"]
-        if not channel:
-            request("POST", f"/workflows/{workflow_id}/activate")
+            if not channel:
+                request("POST", f"/workflows/{workflow_id}/activate")
         print(f"synced {body['name']} ({workflow_id})", flush=True)
 
 

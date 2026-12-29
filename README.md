@@ -138,7 +138,7 @@ Push to `main`; the rest is automatic:
 
 1. [GitHub Actions](.github/workflows/deploy.yml) runs the tests, builds and smoke-tests the image, and publishes it to `ghcr.io/daans8/home-energy`. Documentation-only pushes are skipped.
 2. It then points the `deploy` branch at that image. Portainer polls the branch and redeploys the stack.
-3. Once the app is healthy, `n8n-sync` overwrites and activates the n8n workflows from [deploy/n8n](deploy/n8n), matched by name.
+3. Once the app is healthy, `n8n-sync` overwrites the n8n workflows from [deploy/n8n](deploy/n8n), matched by name. New workflows are activated; existing ones stay on or off.
 
 The repository is the source of truth: edits made in n8n are lost at the next deployment. Workflows removed from the repository must be deleted in n8n by hand.
 
