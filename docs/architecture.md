@@ -10,7 +10,7 @@ n8n schedules requests, retries failures, and delivers reports to Discord.
 src/home_energy/
 |-- api/                    HTTP boundary
 |   |-- app.py              Service wiring, startup schema initialization, health
-|   |-- routes.py           Invoke reports; serialize results and base64 PNGs
+|   |-- routes.py           Invoke reports and serialize results and attachments
 |   |-- schemas.py          Request validation and response contracts
 |   `-- errors.py           Translate failures into safe HTTP responses
 |-- usage/                  Consumption and EV domain
@@ -30,8 +30,17 @@ src/home_energy/
 |   `-- schema.sql          Tables and constraints
 |-- charts/                 Shared Matplotlib figures, styling, rendering, exports
 |-- investigations/ev/      Offline hypotheses, calibration, and report exports
+|-- billing/                Household and monthly EV cost calculation
+|   |-- calculation.py      Grid quarter pricing, tariff lines, VAT and capacity
+|   |-- ev_surplus.py       Battery replay and later household import attribution
+|   |-- grid.py             FusionSolar five-minute and quarter-hour grid estimates
+|   |-- monthly_ev.py       EV sessions, scenarios and charge differences
+|   |-- monthly_pdf.py      Monthly EV cost statement and session charts
+|   |-- retrieval.py        Read-only repository and provider orchestration
+|   |-- inputs.py           Household CSV and JSON input adapters
+|   `-- presentation.py     Monthly EV text and CSV reports
 |-- filling.py              Shared date-range loop, progress, skips, failures
-`-- cli.py                  Database setup, ingestion, charts, investigations
+`-- cli.py                  Database setup, ingestion, charts, costs, investigations
 
 tests/                      Analysis, services, API, SQL, CLI, chart, workflow checks
 examples/                   Python ingestion and analysis usage
@@ -67,6 +76,19 @@ Prices load one day; EV reports load the requested day and both adjacent days
 for boundary context. The CLI and Python callers reuse domain services directly.
 Offline investigations reuse usage snapshots, detection, and optional ingestion
 to export figures, CSV, PDF, and HTML.
+
+The cost commands read the usage and price repositories and fetch missing
+source days in memory. `ev-cost` passes usage snapshots, boundary context and
+prices to the pure monthly calculation. The scenario without EV charging replays
+saved battery energy against later household demand. Both scenarios use the same
+quarter-price and bill-line calculation, with the same injection credit in the
+EV cost comparison. [Monthly EV cost method](ev-cost.md)
+
+The monthly EV API uses the same retrieval and calculation as `ev-cost`.
+PostgreSQL holds the source snapshots and each request recomputes the estimate
+and sessions. An opt-in base64 PDF uses the same result as the JSON summary.
+n8n formats the summary as Dutch Discord Markdown, decodes the PDF and delivers
+both in one message. It handles retries and alerts using the affected source dates.
 
 ## Component boundaries
 

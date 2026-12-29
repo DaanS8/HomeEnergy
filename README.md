@@ -1,6 +1,6 @@
 # Home Energy
 
-FusionSolar consumption, estimated EV charging and Belgian day-ahead prices from ENTSO-E. PostgreSQL stores source snapshots; FastAPI serves daily results to n8n. Dates use **Europe/Brussels**, power uses **kW**, energy uses **kWh** and prices use **EUR/MWh**.
+FusionSolar consumption, estimated EV charging and Belgian day-ahead prices from ENTSO-E. PostgreSQL stores source snapshots. FastAPI serves daily and monthly reports to n8n. Dates use **Europe/Brussels**, power uses **kW**, energy uses **kWh** and prices use **EUR/MWh**.
 
 ## Setup
 
@@ -17,11 +17,12 @@ The API initializes its database schema at startup. Open [API documentation](htt
 
 For local Python development, start `docker compose up -d --wait db`, then run `uv run home-energy init-db`.
 
-## Daily APIs
+## Report APIs
 
 | POST endpoint | JSON request | Result |
 | --- | --- | --- |
 | `/api/v1/reports/ev/daily` | `{"date":"2026-10-10"}` or `{}` | Consumption readings, EV blocks, totals and a base64 PNG with EV blocks overlaid |
+| `/api/v1/reports/ev/monthly` | `{"month":"2026-10"}` or `{"month":"2026-10","include_pdf":true}` | Estimated EV bill increase including VAT, charging kWh, average cost and chronological sessions, with an optional Dutch PDF |
 | `/api/v1/reports/day-ahead` | `{"date":"2026-10-12","threshold_eur_per_mwh":"300","hysteresis_eur_per_mwh":"25"}` | Price analysis, `success`/`warning`, warning text and a base64 PNG |
 
 Usage accepts dates **at least two days ago**; `{}` selects two days ago in Brussels. EV detection requires **two continuous hours above 2.159 kW**, using two hours of boundary context on each side. The EV power is the equal-weight mean of accepted clean-stop drops, rounded to 0.001 kW; see [how we estimate it](docs/ev-estimation.md). No baseload is subtracted. The requested day and both adjacent days must have finished. Missing days are fetched once and stored only when every consumption interval and the daily total are available; stored days are immutable and reused. Successful reports always return `status: "complete"`. Yesterday and today are rejected with 422; incomplete consumption or required context returns 502.
@@ -32,6 +33,8 @@ Price dates extend through tomorrow once published. The trigger defaults to **30
 
 The chart shows actual interval prices as steps. Red steps, `high_price_ranges`, and the Dutch warning text describe the same regions. The response echoes `threshold_eur_per_mwh` and `hysteresis_eur_per_mwh` as exact Decimal strings. Both settings are optional; existing n8n requests adopt the defaults automatically. Set `hysteresis_eur_per_mwh` to `"0"` for strict threshold ranges. Both report statuses return HTTP 200. Errors use `{status,error,code,retryable}`: 422 invalid input, 502 provider/data failure, 503 unavailable prices/database, or 500 configuration/processing failure. n8n controls scheduling and retries.
 
+Monthly EV reports use the `ev-cost` calculation for completed months covered by the configured tariff. They return the estimated household totals with and without EV charging and their difference, using the same injection credit in both totals. The response gives energy to three decimal places, cost to cents, and both per-kWh rates to four decimal places, as decimal strings. The monthly average is `null` when no charging was detected. With `include_pdf: true`, the same response also contains `pdf` (base64), `pdf_filename` and `pdf_mime_type`. Missing or incomplete usage, boundary context or market prices return HTTP 503 with `code: "incomplete_month"` and `source_issues` entries containing `source` and `day`. [Monthly EV cost method](docs/ev-cost.md)
+
 ## CLI and investigation
 
 ```powershell
@@ -39,12 +42,16 @@ uv run home-energy fill usage 2026-10-10
 uv run home-energy fill prices 2026-10-08 --end-date 2026-10-10
 uv run home-energy chart prices 2026-10-10 --output outputs/prices.png
 uv run home-energy chart prices 2026-10-10 --output outputs/prices-strict.png --threshold 300 --hysteresis 0
+uv run --locked home-energy cost 2026-09
+uv run --locked home-energy ev-cost 2026-09 --output outputs/ev-cost-2026-09
 uv run --locked home-energy investigate ev 2026-09-01 --end-date 2026-10-23 --fetch --output outputs/ev-investigation-2026-09-01_2026-10-23
 ```
 
 Usage fills accept past days and reject incomplete consumption or missing daily totals before storage. Repeated fills skip stored dates; price charts read stored data. The EV investigation exports real-data graphs, CSV tables, a PDF and an HTML index. Investigation dates must be at least two days ago; both adjacent context days are stored in the database. Omit `--fetch` to reuse stored data.
 
 Price charts and `examples/day_ahead_prices.py` accept `--threshold` (default 300) and `--hysteresis` (default 25), both in EUR/MWh. Zero hysteresis disables range expansion.
+
+The read-only `cost` command calculates EnergyVision electricity charges for a month or billing period. The read-only `ev-cost` command estimates what EV charging added to a Brussels calendar month’s bill and can export sessions and priced quarters. Add `--stored-only` to run without provider access. See the [monthly EV cost method](docs/ev-cost.md).
 
 ## Structure
 
@@ -154,6 +161,7 @@ The repository is the source of truth: edits made in n8n are lost at the next de
 | --- | --- | --- |
 | Day-ahead prices | 19:00, for tomorrow | `daily-energy-digest`; high prices also go to `home-alerts` |
 | EV usage | 08:00, for two days ago | `admin` |
+| Monthly EV cost | 2nd of the month at 08:00, for last month | `admin`, with a PDF |
 
 Failures go to `admin` after up to six attempts, ten minutes apart. `admin` is also the test channel.
 
@@ -181,4 +189,4 @@ uv run --locked python -m unittest discover -s tests
 
 Set `HOMEENERGY_TEST_DATABASE=1` to include PostgreSQL integration tests in disposable schemas. Deployment checks are available in [deploy/smoke_test.py](deploy/smoke_test.py).
 
-With Node.js installed, run `node tests/test_n8n_profiles.mjs` to check the two admin profiles' date overrides, retry limits, PNG validation, attachment handling and workflow connections without sending Discord messages.
+With Node.js installed, run `node tests/test_n8n_profiles.mjs` to check report selection, retry limits, Discord message splitting, and workflow connections without sending Discord messages.

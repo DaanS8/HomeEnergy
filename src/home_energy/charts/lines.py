@@ -4,9 +4,11 @@ from dataclasses import dataclass
 import io
 from pathlib import Path
 from threading import Lock
-from typing import Callable, Sequence
+from typing import Callable, Iterable, Sequence
 
+from matplotlib import rc_context
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter
 
@@ -27,6 +29,18 @@ def render_png(create_figure: Callable[[], Figure]) -> bytes:
                 return buffer.getvalue()
         finally:
             figure.clear()
+
+
+def render_pdf(create_pages: Callable[[], Iterable[Figure]], *, title: str) -> bytes:
+    """Render fixed-size pages under the same Matplotlib lock as PNG reports."""
+    with _RENDER_LOCK, chart_style(), rc_context({"savefig.bbox": None, "pdf.fonttype": 42}), io.BytesIO() as buffer:
+        with PdfPages(buffer, metadata={"Title": title}) as pdf:
+            for page in create_pages():
+                try:
+                    pdf.savefig(page, facecolor=page.get_facecolor())
+                finally:
+                    page.clear()
+        return buffer.getvalue()
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from time import perf_counter
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 
+from ..billing.retrieval import MonthlyEVRun, retrieve_monthly_ev_cost
 from ..database import initialize_schema
 from ..database.connection import connect
 from ..prices.report import DayAheadReportService, PriceReport
@@ -33,6 +34,7 @@ def check_database() -> None:
 
 def create_app(*, report_service: Callable[[date, Decimal], PriceReport] | None = None,
                ev_report_service: Callable[[date | None], EVUsageReport] | None = None,
+               monthly_ev_report_service: Callable[[date], MonthlyEVRun] | None = None,
                readiness_probe: Callable[[], None] | None = None,
                schema_initializer: Callable[[], None] | None = None) -> FastAPI:
     initializer = schema_initializer if schema_initializer is not None else initialize_schema
@@ -47,12 +49,14 @@ def create_app(*, report_service: Callable[[date, Decimal], PriceReport] | None 
         yield
 
     app = FastAPI(title="Home Energy API", version=version("home-energy"), lifespan=lifespan,
-                  description="Daily consumption, EV blocks, and Belgian day-ahead price reports. "
+                  description="Daily consumption, monthly EV charging costs, and Belgian day-ahead price reports. "
                               "Dates use Europe/Brussels; power uses kW and energy uses kWh.",
                   openapi_tags=[{"name": "reports", "description": "Prepare completed energy reports."},
                                 {"name": "health", "description": "Process and database health."}])
     app.state.report_service = report_service if report_service is not None else DayAheadReportService()
     app.state.ev_report_service = ev_report_service if ev_report_service is not None else EVUsageReportService()
+    app.state.monthly_ev_report_service = (monthly_ev_report_service if monthly_ev_report_service is not None
+                                           else retrieve_monthly_ev_cost)
     app.state.readiness_probe = readiness_probe if readiness_probe is not None else check_database
     register_error_handlers(app)
     app.include_router(router)

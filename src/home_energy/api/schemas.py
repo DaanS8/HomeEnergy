@@ -77,7 +77,7 @@ class ErrorResponse(BaseModel):
     error: str = Field(description="Sanitized human-readable message.")
     code: Literal["invalid_request", "prices_unavailable", "provider_unavailable",
                   "invalid_provider_data", "database_unavailable", "configuration_error",
-                  "internal_error", "not_found", "method_not_allowed", "http_error"] = Field(
+                  "internal_error", "not_found", "method_not_allowed", "http_error", "incomplete_month"] = Field(
                       description="Stable code for workflow branching.")
     retryable: bool = Field(description="Retrying unchanged input could help; caller chooses delay and limit.")
 
@@ -142,3 +142,64 @@ class EVUsageReportResponse(BaseModel):
                        json_schema_extra={"contentEncoding": "base64", "contentMediaType": "image/png"})
     image_mime_type: Literal["image/png"] = "image/png"
     image_filename: str
+
+
+class MonthlyEVReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: str = Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", examples=["2026-10"],
+                       description="Completed Europe/Brussels calendar month with configured tariffs, YYYY-MM.")
+    include_pdf: bool = Field(default=False, description="Include a base64 Dutch PDF cost statement.")
+
+    @field_validator("month")
+    @classmethod
+    def valid_month(cls, value: str) -> str:
+        CalendarDate.fromisoformat(f"{value}-01")
+        return value
+
+
+class MonthlyEVSessionResponse(BaseModel):
+    observed_start: AwareDatetime = Field(description="Observed inclusive start with Brussels UTC offset.")
+    observed_end: AwareDatetime = Field(description="Observed exclusive end with Brussels UTC offset.")
+    charging_kwh: str = Field(description="Estimated energy charged inside this month, rounded to 0.001 kWh.")
+    average_dynamic_eur_per_kwh: str = Field(
+        description="Additional dynamic import per charged kWh, including later household import attributed "
+                    "to this session inside the billed month, before VAT and rounded to 0.0001 EUR/kWh.")
+    continues_from_previous_month: bool
+    continues_into_next_month: bool
+    touches_context_start: bool
+    touches_context_end: bool
+
+
+class MonthlyEVReportResponse(BaseModel):
+    status: Literal["complete"] = "complete"
+    month: str
+    timezone: Literal["Europe/Brussels"] = "Europe/Brussels"
+    session_count: int
+    charging_kwh: str = Field(description="Estimated energy charged inside this month, rounded to 0.001 kWh.")
+    with_ev_eur_incl_vat: str = Field(description="Estimated monthly bill with EV charging, in EUR including VAT "
+                                                 "and excluding capacity and the grid tariff cap.")
+    without_ev_eur_incl_vat: str = Field(description="Estimated monthly bill without EV charging, in EUR including "
+                                                    "VAT, using the same injection credit and excluding capacity "
+                                                    "and the grid tariff cap.")
+    cost_eur_incl_vat: str = Field(description="Difference between the two monthly amounts, rounded to cents.")
+    average_eur_per_kwh_incl_vat: str | None = Field(
+        description="Monthly bill increase divided by all estimated charging kWh, rounded to 0.0001 EUR/kWh. "
+                    "Null when no charging was detected.")
+    sessions: list[MonthlyEVSessionResponse] = Field(description="Sessions with charging in the month, ordered by UTC start.")
+
+
+class MonthlyEVPDFReportResponse(MonthlyEVReportResponse):
+    pdf: str = Field(description="Base64-encoded PDF cost statement.")
+    pdf_filename: str
+    pdf_mime_type: Literal["application/pdf"] = "application/pdf"
+
+
+class MonthlyEVSourceIssueResponse(BaseModel):
+    source: Literal["Usage", "Usage context", "Market prices"]
+    day: CalendarDate
+
+
+class MonthlyEVIncompleteResponse(ErrorResponse):
+    code: Literal["incomplete_month"] = "incomplete_month"
+    source_issues: list[MonthlyEVSourceIssueResponse] = Field(description="Missing or incomplete source dates.")

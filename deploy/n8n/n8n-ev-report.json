@@ -1,0 +1,541 @@
+{
+  "name": "Monthly EV Charging Cost - Admin",
+  "nodes": [
+    {
+      "id": "f22c79b8-56e7-4ec6-8a5b-8bf18477891d",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "0bd19efe-4c0f-4bf9-ba64-764560ae3493",
+      "name": "Manual mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { ...$json, manual: true } };"
+      },
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "e5accaa0-02bb-4556-8e0d-6deb90fa1acf",
+      "name": "Monthly schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "monthsInterval": 1,
+              "triggerAtDayOfMonth": 2,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [
+        240,
+        200
+      ]
+    },
+    {
+      "id": "9eebf2f5-7226-4a32-a739-a67e61bfef23",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "base-url",
+              "name": "base_url",
+              "value": "http://192.168.0.10:18000",
+              "type": "string"
+            },
+            {
+              "id": "test-month",
+              "name": "test_month",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "guild",
+              "name": "guild_id",
+              "value": "1532853070281707561",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "position": [
+        480,
+        100
+      ],
+      "notes": "Leave test_month blank to report the preceding Brussels month. Set it to YYYY-MM for a manual rerun. Scheduled runs always use the preceding month. Configure the destination in both Discord nodes.",
+      "notesInFlow": true
+    },
+    {
+      "id": "d6777f7d-0b6d-4b24-a944-52bb8561297a",
+      "name": "Report month",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const previous = $now.setZone('Europe/Brussels').startOf('month').minus({ months: 1 }).toFormat('yyyy-MM');\nconst override = $json.manual === true ? String($json.test_month ?? '').trim() : '';\nconst month = override || previous;\nif (!/^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) || month > previous) {\n  throw new Error('Use a completed Brussels calendar month in YYYY-MM format.');\n}\nreturn { json: { ...$json, month, attempt: 0 } };"
+      },
+      "position": [
+        720,
+        100
+      ]
+    },
+    {
+      "id": "591c18de-3ac5-4b43-bf19-025b7af7cd5d",
+      "name": "Request context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { base_url: $json.base_url, guild_id: $json.guild_id, month: $json.month, attempt: $json.attempt + 1 } };"
+      },
+      "position": [
+        960,
+        100
+      ]
+    },
+    {
+      "id": "85406375-49d8-4ea0-a716-55b020543dc4",
+      "name": "Prepare report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.base_url.replace(/\\/$/, '') + '/api/v1/reports/ev/monthly' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { month: $json.month, include_pdf: true } }}",
+        "options": {
+          "timeout": 600000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "none"
+      },
+      "position": [
+        1200,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ebfccc8f-6c3b-4a8d-98c1-2c3fc2459692",
+      "name": "Evaluate response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const context = $('Request context').item.json;\nconst statusCode = $json.statusCode ?? 0;\nconst payload = $json.body;\nconst validBody = payload && typeof payload === 'object' && !Array.isArray(payload);\nconst body = validBody ? payload : {\n  status: 'error',\n  code: statusCode === 0 ? 'transport_error' : 'invalid_response',\n  error: statusCode === 0 ? 'Home Energy could not be reached.' : 'Home Energy returned an invalid response.',\n  retryable: statusCode === 0 || statusCode >= 500,\n};\nconst decimal = (value, places) => typeof value === 'string' && new RegExp(`^-?[0-9]+\\\\.[0-9]{${places}}$`).test(value);\nconst stamp = value => typeof value === 'string'\n  && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$/.test(value);\nconst complete = statusCode === 200 && body.status === 'complete'\n  && body.month === context.month && body.timezone === 'Europe/Brussels'\n  && body.pdf_mime_type === 'application/pdf' && body.pdf_filename === `ev-laden-${context.month}.pdf`\n  && typeof body.pdf === 'string' && body.pdf.startsWith('JVBERi0') && body.pdf.length % 4 === 0\n  && /^[A-Za-z0-9+/]+={0,2}$/.test(body.pdf)\n  && Array.isArray(body.sessions) && body.session_count === body.sessions.length\n  && decimal(body.with_ev_eur_incl_vat, 2) && decimal(body.without_ev_eur_incl_vat, 2)\n  && decimal(body.charging_kwh, 3) && decimal(body.cost_eur_incl_vat, 2)\n  && (body.session_count ? decimal(body.average_eur_per_kwh_incl_vat, 4) : body.average_eur_per_kwh_incl_vat === null)\n  && body.sessions.every(session => session && stamp(session.observed_start) && stamp(session.observed_end)\n    && decimal(session.charging_kwh, 3) && decimal(session.average_dynamic_eur_per_kwh, 4));\n\nconst datesBySource = new Map();\nif (body.code === 'incomplete_month' && Array.isArray(body.source_issues)) {\n  for (const { source, day } of body.source_issues) {\n    if (!datesBySource.has(source)) datesBySource.set(source, []);\n    datesBySource.get(source).push(day);\n  }\n}\nconst dates = [...datesBySource].map(([source, days]) => `- ${source}: ${days.join(', ')}`);\nconst error = [\n  `${body.code ?? 'invalid_response'}: ${body.error ?? 'Home Energy did not return a completed monthly EV report with a valid PDF.'} (month ${context.month}, attempt ${context.attempt})`,\n  ...dates,\n].join('\\n');\nreturn { json: { ...context, body, complete, error,\n  can_retry: !complete && body.retryable === true && context.attempt < 6 } };"
+      },
+      "position": [
+        1440,
+        100
+      ]
+    },
+    {
+      "id": "1b270c88-4797-497c-a148-19c66ac7ad2a",
+      "name": "Report ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "check",
+              "leftValue": "={{ $json.complete }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1680,
+        100
+      ]
+    },
+    {
+      "id": "3f8fad03-42ea-479c-9a5a-220bcb5e54ec",
+      "name": "Render Discord report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const { body, guild_id } = $('Evaluate response').item.json;\nconst month = new Intl.DateTimeFormat('nl-BE', { month: 'long', year: 'numeric', timeZone: body.timezone })\n  .format(new Date(body.month + '-01T12:00:00Z'));\nconst number = value => value.replace('.', ',');\nconst euros = value => value.startsWith('-') ? '−€ ' + number(value.slice(1)) : '€ ' + number(value);\nconst average = body.average_eur_per_kwh_incl_vat === null ? '—' : euros(body.average_eur_per_kwh_incl_vat) + '/kWh';\nconst sessions = body.session_count === 1 ? 'laadsessie' : 'laadsessies';\nconst content = [\n  '**EV-laden · ' + month + '**',\n  '**' + body.session_count + '** ' + sessions + ' · **' + number(body.charging_kwh) + ' kWh** geschat',\n  'Met EV **' + euros(body.with_ev_eur_incl_vat) + '** · zonder EV **' + euros(body.without_ev_eur_incl_vat) + '**',\n  'Geschatte laadkosten incl. btw **' + euros(body.cost_eur_incl_vat) + '**',\n  'Gemiddeld incl. btw **' + average + '**',\n  '-# Zelfde injectievergoeding · excl. capaciteitstarief en nettariefplafond',\n].join('\\n');\nreturn { json: { content, guild_id }, binary: $binary };"
+      },
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "id": "cc624523-9992-4829-a929-ee122f6cbc86",
+      "name": "Decode PDF",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "body.pdf",
+        "binaryPropertyName": "pdf_file",
+        "options": {
+          "fileName": "={{ $json.body.pdf_filename }}",
+          "mimeType": "application/pdf"
+        }
+      },
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "guildId": {
+          "__rl": true,
+          "value": "={{ $json.guild_id }}",
+          "mode": "id"
+        },
+        "channelId": {
+          "__rl": true,
+          "value": "1532856135546044607",
+          "mode": "id"
+        },
+        "content": "={{ $json.content }}",
+        "options": {},
+        "operation": "send",
+        "files": {
+          "values": [
+            {
+              "inputFieldName": "pdf_file"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        0
+      ],
+      "id": "ff30d453-aa03-431a-aaf5-4f38cceb1331",
+      "name": "Send report to admin",
+      "webhookId": "b7709578-bcf8-4762-baf6-5ccecc6fb151",
+      "credentials": {
+        "discordBotApi": {
+          "id": "VjMbzuUd9Xr1maUG",
+          "name": "Discord Bot account"
+        }
+      }
+    },
+    {
+      "id": "15036877-46e7-4c53-bbd5-cf26f7cb9165",
+      "name": "Retry allowed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "check",
+              "leftValue": "={{ $json.can_retry }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1920,
+        240
+      ]
+    },
+    {
+      "id": "3c10b1e1-a1b9-493b-92e6-14dbda9d6b50",
+      "name": "Wait 10 minutes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "parameters": {
+        "amount": 10,
+        "unit": "minutes"
+      },
+      "position": [
+        2160,
+        200
+      ],
+      "webhookId": "12f23101-0b53-4a45-906c-d4c439c005df"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "guildId": {
+          "__rl": true,
+          "value": "={{ $json.guild_id }}",
+          "mode": "id"
+        },
+        "channelId": {
+          "__rl": true,
+          "value": "1532856135546044607",
+          "mode": "id"
+        },
+        "content": "=Monthly EV Charging Cost - Admin failed.\n\n{{ $json.error }}",
+        "options": {},
+        "operation": "send"
+      },
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        400
+      ],
+      "id": "428732c6-d489-49aa-a283-5ea6a14171a3",
+      "name": "Send admin alert",
+      "webhookId": "2031ab91-05f5-414a-b73c-760fb6283191",
+      "credentials": {
+        "discordBotApi": {
+          "id": "VjMbzuUd9Xr1maUG",
+          "name": "Discord Bot account"
+        }
+      }
+    },
+    {
+      "id": "6a102503-583e-4f8c-ac1a-d6a048b0abd0",
+      "name": "Report failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "parameters": {
+        "errorMessage": "={{ $('Evaluate response').item.json.error }}"
+      },
+      "position": [
+        2400,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Manual mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual mode": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly schedule": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Report month",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report month": {
+      "main": [
+        [
+          {
+            "node": "Request context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request context": {
+      "main": [
+        [
+          {
+            "node": "Prepare report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare report": {
+      "main": [
+        [
+          {
+            "node": "Evaluate response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate response": {
+      "main": [
+        [
+          {
+            "node": "Report ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report ready": {
+      "main": [
+        [
+          {
+            "node": "Decode PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retry allowed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Discord report": {
+      "main": [
+        [
+          {
+            "node": "Send report to admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry allowed": {
+      "main": [
+        [
+          {
+            "node": "Wait 10 minutes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send admin alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Request context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send admin alert": {
+      "main": [
+        [
+          {
+            "node": "Report failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decode PDF": {
+      "main": [
+        [
+          {
+            "node": "Render Discord report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Brussels"
+  },
+  "pinData": {},
+  "tags": []
+}

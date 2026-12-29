@@ -7,15 +7,19 @@ const dateTime = {
     const parsed = new Date(`${date}T12:00:00Z`);
     return {
       isValid: !Number.isNaN(+parsed) && parsed.toISOString().slice(0, 10) === date,
-      toFormat: () => date.split('-').reverse().join('-'),
+      toFormat: format => format === 'yyyy-MM' ? date.slice(0, 7) : date.split('-').reverse().join('-'),
       toISODate: () => date,
-      startOf(unit) { assert.equal(unit, 'day'); return this; },
-      plus({ days }) {
+      startOf(unit) {
+        assert(['day', 'month'].includes(unit));
+        return unit === 'month' ? dateTime.fromISO(`${date.slice(0, 7)}-01`) : this;
+      },
+      plus({ days = 0, months = 0 }) {
         const shifted = new Date(parsed);
+        shifted.setUTCMonth(shifted.getUTCMonth() + months);
         shifted.setUTCDate(shifted.getUTCDate() + days);
         return dateTime.fromISO(shifted.toISOString().slice(0, 10));
       },
-      minus({ days }) { return this.plus({ days: -days }); },
+      minus({ days = 0, months = 0 }) { return this.plus({ days: -days, months: -months }); },
     };
   },
 };
@@ -199,4 +203,144 @@ for (const [file, offset, endpoint, status] of [
   }
   workflow.nodes.forEach(check);
   console.log(`PASS ${file}: connections, admin destination, dates, bounded retries, PNG validation and attachments`);
+}
+
+{
+  const file = new URL('../deploy/n8n/n8n-ev-report.json', import.meta.url);
+  const monthly = JSON.parse(readFileSync(file, 'utf8'));
+  const nodes = Object.fromEntries(monthly.nodes.map(node => [node.name, node]));
+  const next = (name, output = 0) => monthly.connections[name].main[output].map(edge => edge.node);
+  const settings = Object.fromEntries(nodes.Settings.parameters.assignments.assignments.map(a => [a.name, a.value]));
+  const clock = nowAt('2026-11-02T07:00:00Z');
+  const code = (name, json, context = json, time = clock, binary = {}) => new Function(
+    '$json', '$now', '$', '$binary', nodes[name].parameters.jsCode,
+  )(json, time, () => ({ item: { json: context } }), binary);
+  const expression = (source, json) => new Function('$json', `return (${source.slice(3, -2)});`)(json);
+  const branch = (name, json) => next(name, expression(nodes[name].parameters.conditions.conditions[0].leftValue, json) ? 0 : 1);
+
+  assert.equal(monthly.active, false);
+  assert.equal(monthly.settings.timezone, 'Europe/Brussels');
+  for (const node of monthly.nodes) {
+    assert(!allIds.has(node.id), `Duplicate node ID: ${node.id}`);
+    allIds.add(node.id);
+  }
+  assert.deepEqual(nodes['Monthly schedule'].parameters.rule.interval, [{
+    field: 'months', monthsInterval: 1, triggerAtDayOfMonth: 2, triggerAtHour: 8, triggerAtMinute: 0,
+  }]);
+  assert.deepEqual(next('Monthly schedule'), ['Settings']);
+  assert.deepEqual(next('Run manually'), ['Manual mode']);
+  assert.deepEqual(next('Manual mode'), ['Settings']);
+  assert.deepEqual(next('Settings'), ['Report month']);
+  assert.equal(settings.test_month, '');
+  assert.equal(code('Report month', settings).json.month, '2026-10');
+  const midnight = nowAt('2026-10-31T23:30:00Z');
+  assert.equal(code('Report month', settings, settings, midnight).json.month, '2026-10');
+  assert.equal(code('Report month', { ...settings, test_month: '2026-09' }).json.month, '2026-10');
+  const manual = code('Manual mode', { ...settings, test_month: '2026-09' }).json;
+  assert.equal(code('Report month', manual).json.month, '2026-09');
+  for (const invalid of ['2026-13', '2026-09-01', '2026-11']) {
+    assert.throws(() => code('Report month', { ...manual, test_month: invalid }), /YYYY-MM/);
+  }
+
+  const context = code('Request context', code('Report month', settings).json).json;
+  assert.equal(context.attempt, 1);
+  const request = nodes['Prepare report'].parameters;
+  assert.equal(request.method, 'POST');
+  assert.equal(expression(request.url, { ...context, base_url: 'http://home-energy.test/' }),
+    'http://home-energy.test/api/v1/reports/ev/monthly');
+  assert.deepEqual(expression(request.jsonBody, context), { month: '2026-10', include_pdf: true });
+  const gaps = {
+    statusCode: 503,
+    body: { code: 'incomplete_month', status: 'error', error: 'Source data incomplete.', retryable: true, source_issues: [
+      { source: 'Usage', day: '2026-10-01' }, { source: 'Usage', day: '2026-10-02' },
+      { source: 'Market prices', day: '2026-10-03' }, { source: 'Usage context', day: '2026-11-01' },
+    ] },
+  };
+  const failure = code('Evaluate response', gaps, { ...context, attempt: 5 }).json;
+  assert.deepEqual(branch('Report ready', failure), ['Retry allowed']);
+  assert.deepEqual(branch('Retry allowed', failure), ['Wait 10 minutes']);
+  assert.deepEqual(nodes['Wait 10 minutes'].parameters, { amount: 10, unit: 'minutes' });
+  assert.deepEqual(next('Wait 10 minutes'), ['Request context']);
+  const retry = code('Request context', failure, failure, nowAt('2026-12-02T07:00:00Z')).json;
+  assert.equal(retry.month, '2026-10');
+  assert.equal(retry.attempt, 6);
+  const exhausted = code('Evaluate response', gaps, retry).json;
+  assert.deepEqual(branch('Retry allowed', exhausted), ['Send admin alert']);
+  assert.deepEqual(next('Send admin alert'), ['Report failed']);
+  assert.match(exhausted.error, /Usage: 2026-10-01, 2026-10-02\n- Market prices: 2026-10-03\n- Usage context: 2026-11-01/);
+  assert.match(nodes['Send admin alert'].parameters.content, /\$json\.error/);
+  assert(code('Evaluate response', {}, context).json.can_retry);
+
+  const pdf = readFileSync(new URL('../docs/data/ev-laden-2026-10-revised.pdf', import.meta.url));
+  const attachment = { pdf: pdf.toString('base64'), pdf_filename: 'ev-laden-2026-10.pdf', pdf_mime_type: 'application/pdf' };
+  const empty = {
+    month: context.month, status: 'complete', timezone: 'Europe/Brussels', session_count: 0,
+    with_ev_eur_incl_vat: '20.00', without_ev_eur_incl_vat: '20.00',
+    charging_kwh: '0.000', cost_eur_incl_vat: '0.00', average_eur_per_kwh_incl_vat: null, sessions: [],
+  };
+  const evaluate = body => code('Evaluate response', { statusCode: 200, body }, context).json;
+  assert.deepEqual(branch('Report ready', evaluate({ ...empty, ...attachment })), ['Decode PDF']);
+  const decode = nodes['Decode PDF'];
+  assert.equal(decode.type, 'n8n-nodes-base.convertToFile');
+  assert.equal(decode.parameters.operation, 'toBinary');
+  const render = body => {
+    const evaluated = evaluate({ ...body, ...attachment });
+    const base64 = decode.parameters.sourceProperty.split('.').reduce((value, key) => value[key], evaluated);
+    const bytes = Buffer.from(base64, 'base64');
+    assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+    assert.deepEqual(bytes, pdf);
+    const binary = { [decode.parameters.binaryPropertyName]: {
+      data: base64, fileName: expression(decode.parameters.options.fileName, evaluated),
+      mimeType: decode.parameters.options.mimeType,
+    } };
+    assert.equal(binary.pdf_file.fileName, attachment.pdf_filename);
+    assert.equal(binary.pdf_file.mimeType, attachment.pdf_mime_type);
+    const result = code('Render Discord report', {}, evaluated, clock, binary);
+    assert.equal(result.binary, binary);
+    return result.json;
+  };
+  const emptyReport = render(empty);
+  assert.match(emptyReport.content, /\*\*0\*\* laadsessies.*\*\*0,000 kWh\*\*/);
+  assert.match(emptyReport.content, /Gemiddeld incl\. btw \*\*—\*\*/);
+  assert(!evaluate({ ...empty, ...attachment, session_count: 1 }).complete);
+  for (const body of [empty, { ...empty, ...attachment, pdf: 'iVBORw0KGgo=' },
+    { ...empty, ...attachment, pdf: 'JVBERi0!' }, { ...empty, ...attachment, pdf_mime_type: 'image/png' },
+    { ...empty, ...attachment, pdf_filename: 'ev-laden-2026-09.pdf' }]) {
+    const invalid = evaluate(body);
+    assert.deepEqual(branch('Report ready', invalid), ['Retry allowed']);
+    assert.deepEqual(branch('Retry allowed', invalid), ['Send admin alert']);
+    assert.match(invalid.error, /valid PDF/);
+  }
+
+  const sessions = Array.from({ length: 31 }, (_, i) => ({
+    observed_start: `2026-10-${String(i + 1).padStart(2, '0')}T02:00:00+02:00`,
+    observed_end: `2026-10-${String(i + 1).padStart(2, '0')}T04:00:00+02:00`,
+    charging_kwh: '4.318', average_dynamic_eur_per_kwh: `0.${String(i).padStart(4, '0')}`,
+  }));
+  sessions[0] = { ...sessions[0], observed_start: '2026-09-30T22:00:00+02:00',
+    continues_from_previous_month: true, touches_context_start: true };
+  sessions[24].observed_end = '2026-10-25T03:00:00+01:00';
+  sessions[30] = { ...sessions[30], observed_end: '2026-11-01T02:00:00+01:00',
+    continues_into_next_month: true, touches_context_end: true };
+  const rendered = render({ ...empty, sessions, session_count: sessions.length, charging_kwh: '133.858',
+    with_ev_eur_incl_vat: '60.00', cost_eur_incl_vat: '40.00', average_eur_per_kwh_incl_vat: '0.2988' });
+  assert.deepEqual(rendered.content.split('\n'), [
+    '**EV-laden · oktober 2026**', '**31** laadsessies · **133,858 kWh** geschat',
+    'Met EV **€ 60,00** · zonder EV **€ 20,00**',
+    'Geschatte laadkosten incl. btw **€ 40,00**', 'Gemiddeld incl. btw **€ 0,2988/kWh**',
+    '-# Zelfde injectievergoeding · excl. capaciteitstarief en nettariefplafond',
+  ]);
+  assert.deepEqual(next('Decode PDF'), ['Render Discord report']);
+  assert.deepEqual(next('Render Discord report'), ['Send report to admin']);
+  assert.deepEqual(nodes['Send report to admin'].parameters.files.values,
+    [{ inputFieldName: decode.parameters.binaryPropertyName }]);
+  assert.equal(nodes['Send admin alert'].parameters.files, undefined);
+  const discord = monthly.nodes.filter(node => node.type === 'n8n-nodes-base.discord');
+  assert.equal(discord.length, 2);
+  for (const node of discord) {
+    assert.equal(node.parameters.operation, 'send');
+    assert.equal(node.parameters.channelId.value, '1532856135546044607');
+  }
+  assert.equal(expression(nodes['Send report to admin'].parameters.content, rendered), rendered.content);
+  console.log('PASS n8n-ev-report.json: Brussels month selection, bounded retries, source dates, one Dutch summary and one PDF');
 }

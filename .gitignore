@@ -12,3 +12,11 @@ response*.csv
 outputs/
 dist/
 *.egg-info/
+
+# Household figures; this repository is public.
+docs/billing-handoff.md
+docs/ev-surplus.md
+docs/monthly-costs.md
+docs/data/ev-laden-*.pdf
+docs/data/fusionsolar-monthly-peaks-*.csv
+tests/test_invoice_local.py

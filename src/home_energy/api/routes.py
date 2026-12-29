@@ -1,13 +1,19 @@
 """Synchronous endpoints with HTTP serialization and documented outcomes."""
 
 import base64
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 
+from ..billing.calculation import ZONE
+from ..billing.monthly_ev import IncompleteMonthError
+from ..billing.monthly_pdf import render_monthly_ev_pdf
 from .schemas import (DayAheadReportRequest, DayAheadReportResponse, ErrorResponse,
                       HealthResponse, HighPriceRangeResponse, DailyUsageRequest,
-                      ConsumptionIntervalResponse, EVBlockResponse, EVUsageReportResponse)
+                      ConsumptionIntervalResponse, EVBlockResponse, EVUsageReportResponse,
+                      MonthlyEVIncompleteResponse, MonthlyEVPDFReportResponse, MonthlyEVReportRequest, MonthlyEVReportResponse,
+                      MonthlyEVSessionResponse)
 
 
 router = APIRouter()
@@ -85,6 +91,50 @@ def daily_ev_report(payload: DailyUsageRequest, request: Request):
                                   power_kw=str(b.power_kw), energy_kwh=str(b.energy_kwh))
                    for b in report.ev_blocks],
     )
+
+
+@router.post("/api/v1/reports/ev/monthly", response_model=MonthlyEVPDFReportResponse | MonthlyEVReportResponse,
+             operation_id="prepare_monthly_ev_report", tags=["reports"],
+             summary="Estimate monthly EV charging costs",
+             description="Compare estimated household bills with and without EV charging, using the same injection "
+                         "credit, and return chronological session detail for a completed Brussels "
+                         "month. Read stored snapshots first and fetch missing days in memory. Include only "
+                         "charging in the requested month, with observed bounds and boundary flags for each session. "
+                         "Set include_pdf to true to also return a base64 PDF cost statement.",
+             responses={
+                 422: {"model": ErrorResponse, "description": "Invalid, unfinished, or unsupported month."},
+                 503: {"model": MonthlyEVIncompleteResponse | ErrorResponse,
+                       "description": "Incomplete monthly source coverage or database unavailable."},
+                 500: {"model": ErrorResponse, "description": "Configuration or report processing failure."},
+             })
+def monthly_ev_report(payload: MonthlyEVReportRequest, request: Request) -> MonthlyEVReportResponse:
+    run = request.app.state.monthly_ev_report_service(date.fromisoformat(f"{payload.month}-01"))
+    report = run.report
+    if report is None:
+        raise IncompleteMonthError(run.issues)
+
+    average = report.average_eur_per_kwh
+    subtotal = report.subtotal
+    summary = MonthlyEVReportResponse(
+        month=f"{report.month:%Y-%m}", session_count=len(report.sessions), charging_kwh=f"{report.charging_kwh:.3f}",
+        with_ev_eur_incl_vat=f"{subtotal.with_ev_eur:.2f}", without_ev_eur_incl_vat=f"{subtotal.without_ev_eur:.2f}",
+        cost_eur_incl_vat=f"{subtotal.change_eur:.2f}",
+        average_eur_per_kwh_incl_vat=f"{average:.4f}" if average is not None else None,
+        sessions=[MonthlyEVSessionResponse(
+            observed_start=session.observed_start.astimezone(ZONE), observed_end=session.observed_end.astimezone(ZONE),
+            charging_kwh=f"{session.energy_kwh:.3f}",
+            average_dynamic_eur_per_kwh=f"{session.average_dynamic_eur_per_kwh:.4f}",
+            continues_from_previous_month=session.observed_start < session.month_start,
+            continues_into_next_month=session.observed_end > session.month_end,
+            touches_context_start=session.touches_context_start, touches_context_end=session.touches_context_end,
+        ) for session in report.sessions],
+    )
+    if payload.include_pdf:
+        return MonthlyEVPDFReportResponse(
+            **summary.model_dump(), pdf=base64.b64encode(render_monthly_ev_pdf(report)).decode("ascii"),
+            pdf_filename=f"ev-laden-{summary.month}.pdf",
+        )
+    return summary
 
 
 @router.get("/health/live", response_model=HealthResponse, operation_id="check_liveness",

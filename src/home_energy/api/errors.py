@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from ..billing.monthly_ev import IncompleteMonthError, MonthlyEVRequestError
 from ..database.connection import DatabaseConfigurationError
 from ..filling import FillError
 from ..prices.entsoe import (InvalidPriceDataError, PriceAPIError, PriceConfigurationError,
@@ -17,7 +18,7 @@ from ..usage.daily import DailyUsageRequestError
 from ..usage.ingestion import UsageConfigurationError
 from ..usage.energy_balance import EnergyBalanceValidationError
 from ..usage.fusionsolar import FusionSolarError
-from .schemas import ErrorResponse
+from .schemas import ErrorResponse, MonthlyEVIncompleteResponse, MonthlyEVSourceIssueResponse
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -26,9 +27,20 @@ logger = logging.getLogger("uvicorn.error")
 def error_response(exc: Exception) -> JSONResponse:
     while isinstance(exc, FillError):
         exc = exc.cause
+    if isinstance(exc, IncompleteMonthError):
+        logger.error("Home Energy failure code=incomplete_month source_issue_count=%s", len(exc.issues))
+        body = MonthlyEVIncompleteResponse(
+            error="The monthly EV estimate needs complete usage, boundary context, and market prices.",
+            retryable=True,
+            source_issues=[MonthlyEVSourceIssueResponse(source=issue.source, day=issue.day) for issue in exc.issues],
+        )
+        return JSONResponse(status_code=503, content=body.model_dump(mode="json"))
     if isinstance(exc, (RequestValidationError, ReportRequestError, DailyUsageRequestError)):
         status, code, retryable = 422, "invalid_request", False
         message = "Invalid request. Check the endpoint's date limits and request fields."
+    elif isinstance(exc, MonthlyEVRequestError):
+        status, code, retryable = 422, "invalid_request", False
+        message = str(exc)
     elif isinstance(exc, (DatabaseConfigurationError, PriceConfigurationError, UsageConfigurationError)):
         status, code, retryable = 500, "configuration_error", False
         message = "Home Energy configuration is invalid. Check server settings."
@@ -71,5 +83,6 @@ def register_error_handlers(app: FastAPI) -> None:
 
     for error_type in (RequestValidationError, ReportRequestError, FillError, PriceAPIError,
                        PriceConfigurationError, DatabaseConfigurationError, psycopg.Error, HTTPException,
-                       DailyUsageRequestError, UsageConfigurationError, EnergyBalanceValidationError, FusionSolarError):
+                       DailyUsageRequestError, UsageConfigurationError, EnergyBalanceValidationError, FusionSolarError,
+                       IncompleteMonthError, MonthlyEVRequestError):
         app.add_exception_handler(error_type, handler)

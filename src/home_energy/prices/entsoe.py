@@ -1,7 +1,7 @@
 """ENTSO-E adapter: fetch native prices and validate a complete local day."""
 
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from dotenv import dotenv_values
 from entsoe import EntsoePandasClient
 from entsoe.exceptions import NoMatchingDataError
 
+from ..filling import validate_range
 from .models import MARKET, TIMEZONE, DayAheadPriceDay, PriceInterval, day_bounds, interval_duration
 
 
@@ -82,21 +83,31 @@ class DayAheadPriceClient:
         return cls(settings.get("ENTSOE_API_KEY"))
 
     def get_day(self, day: date) -> DayAheadPriceDay:
-        start, end = day_bounds(day)
+        return self.get_range(day, day)[0]
+
+    def get_range(self, first: date, last: date) -> list[DayAheadPriceDay]:
+        """Fetch a closed range of local delivery days in one market query."""
+        validate_range(first, last)
+        start, end = day_bounds(first)[0], day_bounds(last)[1]
+        period = first.isoformat() if first == last else f"{first} through {last}"
         try:
             prices = self.client.query_day_ahead_prices(
                 country_code=MARKET, start=pd.Timestamp(start).tz_convert(TIMEZONE),
                 end=pd.Timestamp(end).tz_convert(TIMEZONE),
             )
         except NoMatchingDataError:
-            raise PricesUnavailableError(f"No published prices available for {day}; retry later.") from None
+            raise PricesUnavailableError(f"No published prices available for {period}; retry later.") from None
         except Exception as exc:
             # Never expose an upstream exception: requests URLs contain securityToken.
-            raise PriceAPIError(f"ENTSO-E request failed for {day} ({type(exc).__name__}).") from None
-        try:
-            return normalize_prices(prices, day)
-        except ValueError:
-            raise InvalidPriceDataError(f"Invalid ENTSO-E price data for {day}.") from None
+            raise PriceAPIError(f"ENTSO-E request failed for {period} ({type(exc).__name__}).") from None
+        days = []
+        for offset in range((last - first).days + 1):
+            day = first + timedelta(days=offset)
+            try:
+                days.append(normalize_prices(prices, day))
+            except ValueError:
+                raise InvalidPriceDataError(f"Invalid ENTSO-E price data for {day}.") from None
+        return days
 
     def close(self):
         self.client.session.close()
