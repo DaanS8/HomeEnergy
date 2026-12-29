@@ -1,5 +1,5 @@
 {
-  "name": "Daily EV Usage - Admin",
+  "name": "Daily EV Usage",
   "nodes": [
     {
       "id": "03d63a8e-8755-465f-9c0f-f876469aef87",
@@ -373,7 +373,7 @@
           "value": "1532856135546044607",
           "mode": "id"
         },
-        "content": "=Daily EV Usage - Admin failed.\n\n{{ $json.error }}",
+        "content": "=Daily EV Usage failed.\n\n{{ $json.error }}",
         "options": {},
         "operation": "send"
       },
