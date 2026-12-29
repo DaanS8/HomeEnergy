@@ -1,7 +1,7 @@
 # Portainer polls the deploy branch, where CI replaces "latest" with the tested image.
 services:
   app:
-    image: ghcr.io/daans8/home-energy:latest
+    image: ghcr.io/daans8/home-energy:sha-bdd192ce209d37d7c437131703e23c36bf39d3e2
     pull_policy: if_not_present
     restart: unless-stopped
     init: true
@@ -31,7 +31,7 @@ services:
         max-file: "3"
 
   n8n-sync:
-    image: ghcr.io/daans8/home-energy:latest
+    image: ghcr.io/daans8/home-energy:sha-bdd192ce209d37d7c437131703e23c36bf39d3e2
     command: ["python", "deploy/sync_n8n.py"]
     restart: on-failure:5
     healthcheck:
