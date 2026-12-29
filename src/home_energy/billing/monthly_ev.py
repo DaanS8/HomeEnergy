@@ -11,7 +11,7 @@ from typing import Mapping
 from ..prices.models import DayAheadPriceDay, day_bounds
 from ..usage.constants import PLANT_ID, PLANT_TIMEZONE
 from ..usage.consumption import consumption_readings
-from ..usage.ev import EV_POWER_KW, MINIMUM_EV_DURATION, MODEL_VERSION, SAMPLE_INTERVAL, find_regions
+from ..usage.ev import MINIMUM_EV_DURATION, REFERENCE_MODEL, SAMPLE_INTERVAL, EVModel, find_regions
 from ..usage.models import EnergyBalanceDay
 from .calculation import (
     QUARTER, ZONE, CostReport, EnergyVisionTariff, GridQuarter,
@@ -23,13 +23,6 @@ from .grid import GridProfile, GridSample, calibrated_grid
 
 ZERO = Decimal(0)
 EXCLUDED_LINES = frozenset(("Capacity", "Grid tariff cap adjustment"))
-
-
-@dataclass(frozen=True)
-class EVModel:
-    version: str = MODEL_VERSION
-    power_kw: Decimal = EV_POWER_KW
-    minimum_duration: timedelta = MINIMUM_EV_DURATION
 
 
 @dataclass(frozen=True)
@@ -235,7 +228,6 @@ def _validated_sources(
             issues.append(CoverageIssue("Market prices", day, str(error)))
 
     for window_start, window_end in context_days:
-        # The window can span multiple dates for a model with a longer minimum.
         for day in _context_dates(window_start, window_end):
             try:
                 if day not in usage or usage[day].day != day:
@@ -297,9 +289,9 @@ def _battery_lookahead(
         lookahead = calibrated_grid(snapshot).samples
     except ValueError:
         return (), {}
-    tail = [sample for sample in samples if sample.start_at >= stop - model.minimum_duration]
+    tail = [sample for sample in samples if sample.start_at >= stop - MINIMUM_EV_DURATION]
     readings = [(sample.start_at, sample.use_kw) for sample in (*tail, *lookahead)]
-    regions = find_regions(readings, threshold_kw=model.power_kw, minimum_duration=model.minimum_duration)
+    regions = find_regions(readings)
     energy = model.power_kw * Decimal(SAMPLE_INTERVAL // timedelta(seconds=1)) / 3600
     other_ev = {}
     for begin, end in regions:
@@ -311,7 +303,7 @@ def _battery_lookahead(
 
 def calculate_monthly_ev_cost(
     month: date, usage: Mapping[date, EnergyBalanceDay], prices: Mapping[date, DayAheadPriceDay],
-    *, tariff: EnergyVisionTariff | None = None, model: EVModel = EVModel(),
+    *, tariff: EnergyVisionTariff | None = None, model: EVModel = REFERENCE_MODEL,
     billing_peak_kw: Decimal | None = None,
 ) -> MonthlyEVReport:
     """Price a complete Brussels month and its counterfactual from source snapshots."""
@@ -319,10 +311,8 @@ def calculate_monthly_ev_cost(
     tariff = tariff or tariff_for(dates[0], dates[-1])
     if not model.power_kw.is_finite() or model.power_kw <= 0:
         raise ValueError("The EV model needs finite positive power.")
-    if model.minimum_duration <= timedelta(0) or model.minimum_duration % SAMPLE_INTERVAL:
-        raise ValueError("The EV minimum duration needs to be a positive multiple of five minutes.")
     start, stop = day_bounds(dates[0])[0], day_bounds(dates[-1])[1]
-    context_start, context_end = start - model.minimum_duration, stop + model.minimum_duration
+    context_start, context_end = start - MINIMUM_EV_DURATION, stop + MINIMUM_EV_DURATION
     profiles, context = _validated_sources(dates, usage, prices, context_start, start, stop, context_end)
     samples = tuple(sample for profile in profiles.values() for sample in profile.samples)
     readings = context | {sample.start_at: sample.use_kw for sample in samples}
@@ -331,7 +321,7 @@ def calculate_monthly_ev_cost(
                             export_rate(interval.price_eur_per_mwh, tariff))
         for day in dates for interval in prices[day].intervals
     }
-    detected = find_regions(sorted(readings.items()), threshold_kw=model.power_kw, minimum_duration=model.minimum_duration)
+    detected = find_regions(sorted(readings.items()))
     regions = [(begin, end) for begin, end in detected if begin < stop and end > start]
     charging, energy_by_block = {}, {}
     for block, (begin, end) in enumerate(regions, 1):

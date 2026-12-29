@@ -18,14 +18,15 @@ from home_energy.api.app import create_app
 from home_energy.billing import calculate_monthly_ev_cost, estimated_grid
 from home_energy.billing.calculation import HOUSEHOLD_TARIFF
 from home_energy.billing.monthly_ev import IncompleteMonthError, month_dates
-from home_energy.billing.monthly_pdf import _session_chart, daily_charging, render_monthly_ev_pdf
+from home_energy.billing.monthly_pdf import _overview, _session_chart, daily_charging, render_monthly_ev_pdf
 from home_energy.billing.presentation import format_monthly_ev, write_monthly_ev_details
 from home_energy.billing.retrieval import retrieve_monthly_ev_cost
 from home_energy.prices.models import MARKET, TIMEZONE, DayAheadPriceDay, PriceInterval, day_bounds
 from home_energy.usage.constants import PLANT_ID
 from home_energy.usage.daily import analyse_daily_usage
 from home_energy.usage.energy_balance import parse_energy_balance
-from home_energy.usage.ev import EV_POWER_KW, SAMPLE_INTERVAL
+from home_energy.usage.ev import MODEL_VERSION, REFERENCE_POWER_KW, SAMPLE_INTERVAL
+from service_helpers import MemoryRepository
 
 
 SEPTEMBER = date(2026, 9, 1)
@@ -126,7 +127,7 @@ class MonthlyEVTests(unittest.TestCase):
         part = q.sessions[0]
         self.assertEnergyAlmostEqual(q.baseline.import_kwh, D(4) / 12)
         self.assertEnergyAlmostEqual(q.baseline.export_kwh, D(1) / 12)
-        self.assertEnergyAlmostEqual(part.additional_import_kwh, (D(1) + EV_POWER_KW) / 12)
+        self.assertEnergyAlmostEqual(part.additional_import_kwh, (D(1) + REFERENCE_POWER_KW) / 12)
         self.assertGreater(q.without_ev.export_kwh, q.baseline.export_kwh)
         self.assertGreater(q.without_ev.import_kwh, 0)
         self.assertEqual(q.import_eur_per_kwh, D("-.0375"))
@@ -230,7 +231,7 @@ class MonthlyEVTests(unittest.TestCase):
         self.assertEqual((last.observed_end, last.month_end), (end + timedelta(hours=2), end))
         self.assertTrue(first.touches_context_start)
         self.assertTrue(last.touches_context_end)
-        self.assertEnergyAlmostEqual(report.charging_kwh, EV_POWER_KW * D("1.25"))
+        self.assertEnergyAlmostEqual(report.charging_kwh, REFERENCE_POWER_KW * D("1.25"))
         energy_by_day = daily_charging(report)
         self.assertEqual(energy_by_day[SEPTEMBER], first.energy_kwh)
         self.assertEqual(energy_by_day[date(2026, 9, 30)], last.energy_kwh)
@@ -253,8 +254,8 @@ class MonthlyEVTests(unittest.TestCase):
             for sample in usage[day].samples
         ]
         report = calculate_monthly_ev_cost(OCTOBER, usage, prices)
-        self.assertEnergyAlmostEqual(report.charging_kwh, EV_POWER_KW * 2)
-        self.assertEnergyAlmostEqual(report.sessions[0].energy_cost_eur, EV_POWER_KW * (D(".120") + D(".225")))
+        self.assertEnergyAlmostEqual(report.charging_kwh, REFERENCE_POWER_KW * 2)
+        self.assertEnergyAlmostEqual(report.sessions[0].energy_cost_eur, REFERENCE_POWER_KW * (D(".120") + D(".225")))
         self.assertEqual(daily_charging(report)[day], report.charging_kwh)
         page = Figure()
         _session_chart(page, report.sessions[0], 100)
@@ -280,7 +281,7 @@ class MonthlyEVTests(unittest.TestCase):
         report = calculate_monthly_ev_cost(SEPTEMBER, usage, prices)
         shared = report.quarters[8]
         self.assertEqual([part.block for part in shared.sessions], [1, 2])
-        self.assertEnergyAlmostEqual(sum(part.ev_kwh for part in shared.sessions), EV_POWER_KW / 6)
+        self.assertEnergyAlmostEqual(sum(part.ev_kwh for part in shared.sessions), REFERENCE_POWER_KW / 6)
 
     def test_statement_paginates_session_table_and_appendix_on_a4(self):
         start = day_bounds(OCTOBER)[0]
@@ -342,6 +343,26 @@ class MonthlyEVTests(unittest.TestCase):
         market.get_range.assert_called_once_with(SEPTEMBER, SEPTEMBER)
         usage_repo.return_value.save_day.assert_not_called()
         price_repo.return_value.save_day.assert_not_called()
+
+
+    def test_month_uses_and_shows_the_power_measured_in_the_two_previous_months(self):
+        start = day_bounds(SEPTEMBER)[0]
+
+        def powers(stamp):
+            return (D("2.4"), 0) if (stamp - start) % timedelta(days=1) < timedelta(hours=2) else (D("0.2"), 0)
+
+        usage, prices = (first | second for first, second in zip(snapshots(SEPTEMBER, powers), snapshots(OCTOBER, powers)))
+        with patch.multiple("home_energy.billing.retrieval", EnergyBalanceRepository=lambda: MemoryRepository(usage.values()),
+                            DayAheadPriceRepository=lambda: MemoryRepository(prices.values())):
+            run = retrieve_monthly_ev_cost(OCTOBER, stored_only=True, now=NOW)
+        report = run.report
+        self.assertEqual(report.model.power_kw, D("2.2"))
+        self.assertEnergyAlmostEqual(report.sessions[0].energy_kwh, D("4.4"))
+        self.assertIn("EV power 2.200 kW | median of 30 clean stops from 2026-08-01 through 2026-09-30",
+                      format_monthly_ev(run))
+        page = _overview(report, "EV-laden", 1)
+        self.assertIn("Laadvermogen 2,200 kW  ·  mediaan van 30 laadstops in augustus en september",
+                      [text.get_text() for text in page.texts])
 
 
 class MonthlyEVApiTests(unittest.TestCase):
@@ -437,6 +458,9 @@ class MonthlyEVApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
             "status": "complete", "month": "2026-09", "timezone": "Europe/Brussels",
+            "ev_model": {"version": MODEL_VERSION, "power_kw": "2.159", "method": "fixed_reference", "clean_stops": 0,
+                         "measured_from": "2026-07-01", "measured_through": "2026-08-31",
+                         "detection_threshold_kw": "2.159", "minimum_minutes": 120},
             "session_count": 0, "charging_kwh": "0.000", "cost_eur_incl_vat": "0.00",
             "with_ev_eur_incl_vat": "1.56", "without_ev_eur_incl_vat": "1.56",
             "average_eur_per_kwh_incl_vat": None, "sessions": [],

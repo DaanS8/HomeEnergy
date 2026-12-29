@@ -9,14 +9,23 @@ from fastapi import APIRouter, Request
 from ..billing.calculation import ZONE
 from ..billing.monthly_ev import IncompleteMonthError
 from ..billing.monthly_pdf import render_monthly_ev_pdf
+from ..usage.ev import EVModel
 from .schemas import (DayAheadReportRequest, DayAheadReportResponse, ErrorResponse,
                       HealthResponse, HighPriceRangeResponse, DailyUsageRequest,
-                      ConsumptionIntervalResponse, EVBlockResponse, EVUsageReportResponse,
+                      ConsumptionIntervalResponse, EVBlockResponse, EVModelResponse, EVUsageReportResponse,
                       MonthlyEVIncompleteResponse, MonthlyEVPDFReportResponse, MonthlyEVReportRequest, MonthlyEVReportResponse,
                       MonthlyEVSessionResponse)
 
 
 router = APIRouter()
+
+
+def _ev_model(model: EVModel) -> EVModelResponse:
+    return EVModelResponse(
+        power_kw=str(model.power_kw), clean_stops=model.clean_stops,
+        method="median_clean_stop_drop" if model.calibrated else "fixed_reference",
+        measured_from=model.measured_from, measured_through=model.measured_through,
+    )
 
 
 def _error_docs(statuses):
@@ -65,10 +74,10 @@ def day_ahead_report(payload: DayAheadReportRequest, request: Request):
              operation_id="prepare_daily_ev_report", tags=["reports"],
              summary="Prepare a completed daily consumption and EV charging report",
              description="Return consumption readings, totals, EV blocks, and a base64 PNG of measured total consumption "
-                         "with calibrated EV blocks overlaid. Only dates at least two days ago are accepted; "
+                         "with estimated EV blocks overlaid. Only dates at least two days ago are accepted; "
                          "omit date for two days ago in Europe/Brussels. Missing complete days are stored once. "
                          "Days without detected EV charging still produce an image with zero estimated EV energy. "
-                         "Detection requires total power strictly above calibrated EV power for at least two hours, "
+                         "Detection requires total power strictly above the detection threshold for at least two hours, "
                          "with two-hour context before and after the day. No baseload is subtracted. "
                          "Decimal powers and energies are strings; all times carry Brussels offsets.",
              responses={status: {"model": ErrorResponse, "description": description} for status, description in (
@@ -81,7 +90,8 @@ def daily_ev_report(payload: DailyUsageRequest, request: Request):
     zone = ZoneInfo("Europe/Brussels")
     return EVUsageReportResponse(
         date=report.day, fetched_at=report.fetched_at, total_kwh=str(report.total_kwh),
-        ev_total_kwh=str(report.ev_total_kwh), image=base64.b64encode(completed.png).decode("ascii"),
+        ev_total_kwh=str(report.ev_total_kwh), ev_model=_ev_model(completed.model),
+        image=base64.b64encode(completed.png).decode("ascii"),
         image_filename=f"ev-usage-{report.day}.png",
         consumption=[ConsumptionIntervalResponse(
             start_at=s.start_at.astimezone(zone), end_at=s.end_at.astimezone(zone),
@@ -116,7 +126,7 @@ def monthly_ev_report(payload: MonthlyEVReportRequest, request: Request) -> Mont
     average = report.average_eur_per_kwh
     subtotal = report.subtotal
     summary = MonthlyEVReportResponse(
-        month=f"{report.month:%Y-%m}", session_count=len(report.sessions), charging_kwh=f"{report.charging_kwh:.3f}",
+        month=f"{report.month:%Y-%m}", ev_model=_ev_model(report.model), session_count=len(report.sessions), charging_kwh=f"{report.charging_kwh:.3f}",
         with_ev_eur_incl_vat=f"{subtotal.with_ev_eur:.2f}", without_ev_eur_incl_vat=f"{subtotal.without_ev_eur:.2f}",
         cost_eur_incl_vat=f"{subtotal.change_eur:.2f}",
         average_eur_per_kwh_incl_vat=f"{average:.4f}" if average is not None else None,

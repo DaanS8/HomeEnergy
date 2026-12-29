@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import pandas as pd
 
+from ...usage.calibration import stop_rejections, stop_windows
+
 
 @dataclass(frozen=True)
 class EndingCalibrationConfig:
@@ -50,15 +52,11 @@ def ending_table(samples, regions, *, cadence_seconds, window_minutes, guard_sam
     if count < 2 or not float(count).is_integer():
         raise ValueError("Ending windows require at least two readings and must match the source cadence.")
     count = int(count)
-    before_skip = guard_samples // 2
-    after_skip = guard_samples - before_skip
     rows = []
     for region in regions:
         stop = pd.Timestamp(region.end)
-        before_offsets = range(-before_skip - count, -before_skip)
-        after_offsets = range(after_skip, after_skip + count)
-        pre_times = pd.DatetimeIndex([stop + pd.Timedelta(seconds=i * cadence_seconds) for i in before_offsets])
-        post_times = pd.DatetimeIndex([stop + pd.Timedelta(seconds=i * cadence_seconds) for i in after_offsets])
+        pre_times, post_times = map(pd.DatetimeIndex, stop_windows(
+            stop, interval=pd.Timedelta(seconds=cadence_seconds), samples=count, guard=guard_samples))
         pre = samples.reindex(pre_times)["total_kw"].to_numpy()
         post = samples.reindex(post_times)["total_kw"].to_numpy()
         complete = bool(np.isfinite(pre).all() and np.isfinite(post).all())
@@ -67,22 +65,9 @@ def ending_table(samples, regions, *, cadence_seconds, window_minutes, guard_sam
         spread_before = float(np.ptp(pre)) if np.isfinite(pre).all() else None
         spread_after = float(np.ptp(post)) if np.isfinite(post).all() else None
         ev = before - after if complete else None
-        reasons = []
-        if region.censored:
-            reasons.append("censored_region")
-        if not complete:
-            reasons.append("missing_window_samples")
-        if complete:
-            if spread_before > maximum_spread_kw:
-                reasons.append("unstable_before")
-            if spread_after > maximum_spread_kw:
-                reasons.append("unstable_after")
-            if ev <= 0:
-                reasons.append("nonpositive_drop")
-            # A short high-power household load ending inside a lower plateau
-            # must not calibrate the alleged constant EV component.
-            if ev > region.total_q10_kw:
-                reasons.append("drop_exceeds_region_q10")
+        reasons = stop_rejections(
+            *([value if np.isfinite(value) else None for value in window.tolist()] for window in (pre, post)),
+            region.total_q10_kw, censored=region.censored, maximum_spread=maximum_spread_kw)
         rows.append({
             "region_id": region.region_id, "end_utc": stop,
             "end_local": stop.tz_convert(timezone),

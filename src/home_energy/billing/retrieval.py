@@ -13,6 +13,7 @@ from ..prices.entsoe import (
 )
 from ..prices.models import DayAheadPriceDay
 from ..prices.repository import DayAheadPriceRepository
+from ..usage.calibration import load_ev_model
 from ..usage.energy_balance import parse_energy_balance
 from ..usage.fusionsolar import FusionSolarClient, FusionSolarError
 from ..usage.models import EnergyBalanceDay
@@ -147,7 +148,9 @@ def retrieve_monthly_ev_cost(
     if billing_peak_kw is not None:
         _require_nonnegative(billing_peak_kw, "Billing peak")
     usage_dates = [dates[0] - timedelta(days=1), *dates, dates[-1] + timedelta(days=1)]
-    usage = {snapshot.day: snapshot for snapshot in EnergyBalanceRepository().load_range(usage_dates[0], usage_dates[-1])}
+    repository = EnergyBalanceRepository()
+    model = load_ev_model(repository, month)
+    usage = {snapshot.day: snapshot for snapshot in repository.load_range(usage_dates[0], usage_dates[-1])}
     prices = {snapshot.day: snapshot for snapshot in DayAheadPriceRepository().load_range(dates[0], dates[-1])}
     stored_usage, stored_prices = set(usage), set(prices)
     usage_errors, price_errors = {}, {}
@@ -159,7 +162,7 @@ def retrieve_monthly_ev_cost(
 
     issues = ()
     try:
-        report = calculate_monthly_ev_cost(month, usage, prices, billing_peak_kw=billing_peak_kw)
+        report = calculate_monthly_ev_cost(month, usage, prices, model=model, billing_peak_kw=billing_peak_kw)
     except IncompleteMonthError as error:
         report = None
         issues = tuple(

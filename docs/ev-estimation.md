@@ -1,5 +1,29 @@
 # EV charging power estimate
 
+Reports measure the EV power again every month from recent charging stops. The investigation below shows how a stop measures that power and gives the reference value.
+
+## Monthly EV power
+
+```text
+EV power for month M = median(clean-stop drops in the two calendar months before M), rounded to 0.001 kW
+```
+
+- A clean stop follows [the method below](#how-we-estimate-the-power), applied to the charging blocks the reports detect. The median keeps a single odd stop from moving the result.
+- The value holds for the whole month, so the daily reports add up to the monthly report.
+- With fewer than 10 clean stops, reports use the reference of 2.159 kW and say so.
+- Only stored days count. A missing day leaves out its own stops.
+
+| Month | EV power | Clean stops |
+| --- | ---: | ---: |
+| September 2026 | 2.159 kW | reference, no earlier data |
+| October 2026 | 2.178 kW | 11 |
+| November 2026 | 2.177 kW | 24 |
+| December 2026 | 2.136 kW | 27 |
+
+[`usage/calibration.py`](../src/home_energy/usage/calibration.py) measures the power and shares its stop rules with the investigation.
+
+## Reference investigation
+
 We estimate EV charging power at **2.159 kW**, using **21 accepted charging stops**. The 25 October 2026 recalibration extends the investigation through 23 October. This replaces 2.169 kW from 17 stops: a reduction of **10 W (0.46%)**. The evidence supports approximately **2.16 kW**; three decimal places keep calculations reproducible rather than implying accuracy to one watt.
 
 ## Data
@@ -66,9 +90,7 @@ For bootstrap intervals, we resample whole accepted stops 5,000 times and recalc
 
 The daily API accepts dates at least two days ago in Europe/Brussels, so both adjacent context days have finished. It stores complete source days once and reuses them; incomplete consumption, daily totals, or required context return an error instead of a provisional estimate.
 
-Daily detection requires consumption **>2.159 kW for ≥120 continuous minutes** and draws an EV block at **2.159 kW**. We subtract no baseload. Each reading covers the following five-minute interval, so energy is `2.159 × charging hours`, counting only the part inside the local day. Across the 53 target days, this gives **28 regions, 236.750 hours and 511.143 kWh**. The previous 2.169 kW model gives 513.330 kWh over the same dates; recalibration reduces the estimate by **2.187 kWh (0.43%)**, including the small change in the detection threshold. All **53 daily analyses and 15,264 interval EV powers** match the investigation when run with the daily API's three-day context.
-
-The shared [EV detector](../src/home_energy/usage/ev.py) sets `EV_POWER_KW = Decimal("2.159")` and model version `clean-stops-2026-10-23-mean-v3`. Both detection and energy use this constant. Redeploy the application to apply it to n8n reports; the workflow gets the value from the API. Re-running a report recalculates EV estimates using unchanged source snapshots.
+Detection requires consumption **>2.159 kW for ≥120 continuous minutes**. This threshold stays fixed, so the monthly power changes the height of an EV block and not when it starts or ends. We subtract no baseload. Each reading covers the following five-minute interval, so energy is `EV power × charging hours`, counting only the part inside the local day. At the reference power, the 53 target days give **28 regions, 236.750 hours and 511.143 kWh**.
 
 The interval assumes independent stops that belong to the EV. Other appliances stopping, or household consumption changing at the same time, can affect the estimate. We have not confirmed whether source readings are instantaneous or averaged. The two-hour rule misses shorter sessions, and clean-stop selection may exclude sessions with different power. Charger logs are needed to check attribution and actual charging energy.
 

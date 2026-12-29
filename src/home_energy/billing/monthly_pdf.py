@@ -13,6 +13,7 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 from ..charts import COLORS, render_pdf
+from ..usage.ev import EVModel
 from .calculation import QUARTER, ZONE
 from .monthly_ev import EVSession, MonthlyEVReport
 
@@ -116,6 +117,14 @@ def _axes(page: Figure, top: float, height: float, *, tick_margin: float) -> Axe
     return axes
 
 
+def _model_text(model: EVModel) -> str:
+    power = f"Laadvermogen {_number(model.power_kw, 3)} kW"
+    if not model.calibrated:
+        return f"{power}  ·  vaste schatting"
+    first, last = (MONTHS[day.month - 1] for day in (model.measured_from, model.measured_through))
+    return f"{power}  ·  mediaan van {model.clean_stops} laadstops in {first} en {last}"
+
+
 def _overview(report: MonthlyEVReport, title: str, page_count: int) -> Figure:
     page = _page(title, 1, page_count)
     _text(page, LEFT, 47, title, size=29, weight="bold")
@@ -135,7 +144,8 @@ def _overview(report: MonthlyEVReport, title: str, page_count: int) -> Figure:
         _text(page, RIGHT, 190, f"Gemiddeld {_euros(average, 4)}/kWh incl. btw", size=10, color=MUTED, align="right")
 
     _bill_table(page, report)
-    _text(page, LEFT, 469, "Laadenergie per dag (kWh)", size=13, weight="bold")
+    _text(page, LEFT, 450, "Laadenergie per dag (kWh)", size=13, weight="bold")
+    _text(page, LEFT, 472, _model_text(report.model), size=9.5, color=MUTED)
     days = daily_charging(report)
     axes = _axes(page, 493, 139, tick_margin=25)
     ticks = range(1, len(days) + 1, 2)

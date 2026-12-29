@@ -283,6 +283,7 @@ for (const [file, offset, endpoint, status] of [
     month: context.month, status: 'complete', timezone: 'Europe/Brussels', session_count: 0,
     with_ev_eur_incl_vat: '20.00', without_ev_eur_incl_vat: '20.00',
     charging_kwh: '0.000', cost_eur_incl_vat: '0.00', average_eur_per_kwh_incl_vat: null, sessions: [],
+    ev_model: { power_kw: '2.159', method: 'fixed_reference', clean_stops: 4, measured_from: '2026-08-01', measured_through: '2026-09-30' },
   };
   const evaluate = body => code('Evaluate response', { statusCode: 200, body }, context).json;
   assert.deepEqual(branch('Report ready', evaluate({ ...empty, ...attachment })), ['Decode PDF']);
@@ -308,6 +309,7 @@ for (const [file, offset, endpoint, status] of [
   const emptyReport = render(empty);
   assert.match(emptyReport.content, /\*\*0\*\* laadsessies.*\*\*0,000 kWh\*\*/);
   assert.match(emptyReport.content, /Gemiddeld incl\. btw \*\*—\*\*/);
+  assert.match(emptyReport.content, /Laadvermogen \*\*2,159 kW\*\* · vaste schatting/);
   assert(!evaluate({ ...empty, ...attachment, session_count: 1 }).complete);
   for (const body of [empty, { ...empty, ...attachment, pdf: 'iVBORw0KGgo=' },
     { ...empty, ...attachment, pdf: 'JVBERi0!' }, { ...empty, ...attachment, pdf_mime_type: 'image/png' },
@@ -329,9 +331,11 @@ for (const [file, offset, endpoint, status] of [
   sessions[30] = { ...sessions[30], observed_end: '2026-11-01T02:00:00+01:00',
     continues_into_next_month: true, touches_context_end: true };
   const rendered = render({ ...empty, sessions, session_count: sessions.length, charging_kwh: '133.858',
-    with_ev_eur_incl_vat: '60.00', cost_eur_incl_vat: '40.00', average_eur_per_kwh_incl_vat: '0.2988' });
+    with_ev_eur_incl_vat: '60.00', cost_eur_incl_vat: '40.00', average_eur_per_kwh_incl_vat: '0.2988',
+    ev_model: { ...empty.ev_model, power_kw: '2.178', method: 'median_clean_stop_drop', clean_stops: 11 } });
   assert.deepEqual(rendered.content.split('\n'), [
     '**EV-laden · oktober 2026**', '**31** laadsessies · **133,858 kWh** geschat',
+    'Laadvermogen **2,178 kW** · mediaan van 11 laadstops in augustus en september',
     'Met EV **€ 60,00** · zonder EV **€ 20,00**',
     'Geschatte laadkosten incl. btw **€ 40,00**', 'Gemiddeld incl. btw **€ 0,2988/kWh**',
     '-# Zelfde injectievergoeding · excl. capaciteitstarief en nettariefplafond',

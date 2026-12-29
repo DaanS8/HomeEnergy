@@ -25,7 +25,7 @@ For local Python development, start `docker compose up -d --wait db`, then run `
 | `/api/v1/reports/ev/monthly` | `{"month":"2026-10"}` or `{"month":"2026-10","include_pdf":true}` | Estimated EV bill increase including VAT, charging kWh, average cost and chronological sessions, with an optional Dutch PDF |
 | `/api/v1/reports/day-ahead` | `{"date":"2026-10-12","threshold_eur_per_mwh":"328","hysteresis_eur_per_mwh":"90"}` | Price analysis, `success`/`warning`, warning text and a base64 PNG |
 
-Usage accepts dates **at least two days ago**; `{}` selects two days ago in Brussels. EV detection requires **two continuous hours above 2.159 kW**, using two hours of boundary context on each side. The EV power is the equal-weight mean of accepted clean-stop drops, rounded to 0.001 kW; see [how we estimate it](docs/ev-estimation.md). No baseload is subtracted. The requested day and both adjacent days must have finished. Missing days are fetched once and stored only when every consumption interval and the daily total are available; stored days are immutable and reused. Successful reports always return `status: "complete"`. Yesterday and today are rejected with 422; incomplete consumption or required context returns 502.
+Usage accepts dates **at least two days ago**; `{}` selects two days ago in Brussels. EV detection requires **two continuous hours above 2.159 kW**, using two hours of boundary context on each side. The EV power is fixed per calendar month: the median drop at clean charging stops in the two months before it, rounded to 0.001 kW. Daily and monthly reports share it and return it as `ev_model`; see [how we estimate it](docs/ev-estimation.md). No baseload is subtracted. The requested day and both adjacent days must have finished. Missing days are fetched once and stored only when every consumption interval and the daily total are available; stored days are immutable and reused. Successful reports always return `status: "complete"`. Yesterday and today are rejected with 422; incomplete consumption or required context returns 502.
 
 Usage returns Decimal powers/energies as strings and timestamps with Brussels offsets. The daily total comes from FusionSolar's `totalUsePower`; it is separate from integrating the sampled curve. See [EV estimation](docs/ev-estimation.md) for calibration evidence.
 
@@ -85,6 +85,7 @@ src/home_energy/
 │   ├── consumption.py       # Consumption validation and context helpers
 │   ├── daily.py             # Pure daily usage analysis
 │   ├── ev.py                # Shared EV detection
+│   ├── calibration.py       # Monthly EV power from clean charging stops
 │   ├── report.py            # Daily EV report and PNG rendering
 │   ├── chart.py             # EV figure construction
 │   ├── models.py            # Usage snapshot and analysis types

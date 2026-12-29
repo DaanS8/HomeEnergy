@@ -8,6 +8,8 @@ The report estimates what EV charging added to one Europe/Brussels calendar mont
 2. **Without EV.** Remove the [detected charging load](ev-estimation.md) and keep the observed solar production and other demand. Battery energy saved this way covers later household demand, priced in the quarter when that import would have happened. Solar that would otherwise have been exported costs €0.
 3. **Difference.** Price both scenarios with the same tariff and the same injection credit, and subtract.
 
+The EV power is the [median of the clean stops in the two months before the billed month](ev-estimation.md#monthly-ev-power). The Discord summary, PDF, API and CLI all show the value and the number of stops behind it.
+
 Prices are ENTSO-E day-ahead prices per quarter, joined on UTC instants:
 
 | Direction | Rate before VAT in €/kWh, with `P` in €/MWh |

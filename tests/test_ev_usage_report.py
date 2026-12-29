@@ -43,7 +43,9 @@ class EVUsageReportTests(unittest.TestCase):
         self.assertEqual(body["ev_blocks"][0]["end_at"], "2026-09-03T00:00:00+02:00")
         self.assertEqual(body["ev_model"]["minimum_minutes"], 120)
         self.assertEqual(body["ev_model"]["power_kw"], "2.159")
-        self.assertEqual(body["ev_model"]["method"], "mean_clean_stop_drop")
+        self.assertEqual(body["ev_model"]["method"], "fixed_reference")
+        self.assertEqual((body["ev_model"]["measured_from"], body["ev_model"]["measured_through"]),
+                         ("2026-07-01", "2026-08-31"))
         self.assertTrue(body["ev_model"]["version"])
         self.assertEqual(len(body["consumption"]), 288)
         self.assertEqual(body["consumption"][0], {

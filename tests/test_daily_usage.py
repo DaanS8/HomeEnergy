@@ -5,7 +5,7 @@ from decimal import Decimal
 import unittest
 
 from home_energy.usage.daily import DailyUsageRequestError, analyse_daily_usage
-from home_energy.usage.ev import EV_POWER_KW
+from home_energy.usage.ev import REFERENCE_POWER_KW
 from home_energy.usage.energy_balance import EnergyBalanceValidationError
 from usage_helpers import DAY, NOW, ZONE, complete_source_days as days
 
@@ -28,7 +28,7 @@ class DailyDetectionTests(unittest.TestCase):
                                     ("2026-09-02 23:30", "2026-09-03 01:30", 2.4)])
         report = analyse_daily_usage(data, DAY, now=NOW)
         self.assertEqual([b.energy_kwh for b in report.ev_blocks], [Decimal("1.0795")] * 2)
-        self.assertEqual(report.ev_total_kwh, EV_POWER_KW)
+        self.assertEqual(report.ev_total_kwh, REFERENCE_POWER_KW)
         following = analyse_daily_usage(data[1:], DAY + timedelta(days=1), now=NOW + timedelta(days=1))
         self.assertEqual(following.ev_total_kwh + report.ev_blocks[1].energy_kwh, Decimal("4.318"))
 

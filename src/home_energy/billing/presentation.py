@@ -8,6 +8,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Iterable
 
+from ..usage.ev import EVModel
 from .calculation import ZONE
 from .monthly_ev import EXCLUDED_LINES, EVSession, MonthlyEVReport
 from .retrieval import MonthlyEVRun, SourceDay
@@ -34,6 +35,15 @@ def _context_edge(left: bool, right: bool) -> str:
     return ",".join(label for flag, label in ((left, "start"), (right, "end")) if flag) or "-"
 
 
+def _format_model(model: EVModel) -> str:
+    if model.calibrated:
+        source = (f"median of {model.clean_stops} clean stops from {model.measured_from} "
+                  f"through {model.measured_through}")
+    else:
+        source = f"fixed reference, only {model.clean_stops} clean stops in the previous two months"
+    return f"EV power {model.power_kw} kW | {source}"
+
+
 def format_monthly_ev(run: MonthlyEVRun) -> str:
     lines = [
         f"Estimated EV charging cost | {run.month:%Y-%m} | Europe/Brussels",
@@ -51,7 +61,7 @@ def format_monthly_ev(run: MonthlyEVRun) -> str:
         return "\n".join(lines)
 
     lines.extend([
-        f"Model {report.model.version} | {report.model.power_kw} kW",
+        _format_model(report.model),
         "Without EV: replay the recorded solar and household load, including later use of saved battery energy.",
         f"Estimated charging {report.charging_kwh:.3f} kWh",
         f"Additional grid import {report.additional_import_kwh:.3f} kWh, including "

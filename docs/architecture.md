@@ -19,7 +19,8 @@ src/home_energy/
 |   |-- energy_balance.py   Parse provider payloads into snapshots
 |   |-- consumption.py      Consumption completeness and boundary context
 |   |-- daily.py            Daily consumption and EV analysis
-|   |-- ev.py               Shared charging detection and calibrated model
+|   |-- ev.py               Shared charging detection and EV model
+|   |-- calibration.py      Monthly EV power from clean charging stops
 |   `-- constants.py        Plant identity and provider defaults
 |-- prices/                 Day-ahead price domain
 |   |-- entsoe.py           Provider requests and price normalization
@@ -73,7 +74,8 @@ n8n -> api/routes.py -> domain/report.py
 ```
 
 Prices load one day; EV reports load the requested day and both adjacent days
-for boundary context. The CLI and Python callers reuse domain services directly.
+for boundary context, plus the two previous months to measure the EV power.
+The CLI and Python callers reuse domain services directly.
 Offline investigations reuse usage snapshots, detection, and optional ingestion
 to export figures, CSV, PDF, and HTML.
 
